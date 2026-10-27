@@ -36,6 +36,16 @@ export class MemoryStore {
   forget(id) { return Number(this.db.prepare('DELETE FROM memories WHERE id=?').run(id).changes) > 0; }
   count() { return this.db.prepare('SELECT COUNT(*) c FROM memories').get().c; }
 
+  /**
+   * Return up to `limit` most-recently-created memories without requiring an FTS query.
+   * Used by the service's memory.list (no query) and memory.export methods.
+   */
+  listAll({ limit = 50, kind = null } = {}) {
+    const sql = `SELECT id,kind,text,source,created FROM memories${kind ? ' WHERE kind=?' : ''} ORDER BY created DESC LIMIT ?`;
+    const params = kind ? [kind, limit] : [limit];
+    return this.db.prepare(sql).all(...params).map((r) => ({ ...r }));
+  }
+
   addReminder(text, due) {
     return Number(this.db.prepare('INSERT INTO reminders(text,due) VALUES (?,?)').run(text, due).lastInsertRowid);
   }

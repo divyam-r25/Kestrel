@@ -57,6 +57,10 @@ export class JsonRpcServer {
       let msg;
       try { msg = JSON.parse(line); } catch { return write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
 
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+        return write({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+      }
+
       // Handle responses from client (for outbound approval.request etc.)
       if (msg.result !== undefined || msg.error !== undefined) {
         const p = this.pending.get(msg.id);

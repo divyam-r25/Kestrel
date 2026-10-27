@@ -12,9 +12,9 @@ export function createAssistant({ dataDir, config = null, roots = [homedir()], a
   const audit = new AuditLog(join(dataDir, 'audit.jsonl'));
   const memory = new MemoryStore(join(dataDir, 'memory.db'), { clock });
   const policy = new Policy({
-    enabledSkills: config?.skills.enabled ?? null,
-    autoApprove: config?.skills.autoApprove ?? [],
-    unlockedBlocked: config?.skills.unlockedBlocked ?? [],
+    enabledSkills: config?.skills?.enabled ?? null,
+    autoApprove: config?.skills?.autoApprove ?? [],
+    unlockedBlocked: config?.skills?.unlockedBlocked ?? [],
     approver,
   });
   const registry = new Registry({ policy, audit, ctx: { memory, exec: execImpl, roots, clock, platform } });

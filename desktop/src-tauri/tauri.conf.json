@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Kestrel",
         "width": 1100,
         "height": 720,
@@ -19,21 +20,12 @@
         "minHeight": 560,
         "resizable": true,
         "fullscreen": false,
-        "decorations": false,
-        "transparent": false,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
-        "acceptFirstMouse": true
+        "decorations": true,
+        "transparent": false
       }
     ],
-    "trayIcon": {
-      "iconPath": "icons/tray.png",
-      "iconAsTemplate": true,
-      "menuOnLeftClick": false,
-      "tooltip": "Kestrel"
-    },
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; font-src 'self' https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; script-src 'self'"
     }
   },
   "bundle": {
@@ -46,28 +38,20 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "publisher": "Kestrel",
+    "copyright": "2026 Kestrel",
+    "shortDescription": "Local-first AI assistant for Windows",
+    "longDescription": "A private, local AI assistant. All data stays on your device.",
+    "category": "Productivity",
     "windows": {
       "digestAlgorithm": "sha256",
       "certificateThumbprint": null,
       "timestampUrl": ""
-    },
-    "publisher": "Kestrel",
-    "copyright": "2026 Kestrel",
-    "shortDescription": "Local-first AI assistant for Windows",
-    "longDescription": "A private, local AI assistant that runs entirely on your Windows laptop. Voice or text input, local language models, private memory, and a tamper-evident audit log.",
-    "category": "Productivity"
+    }
   },
   "plugins": {
     "shell": {
       "open": "^https?://"
-    },
-    "updater": {
-      "active": true,
-      "dialog": true,
-      "endpoints": [
-        "https://releases.kestrel.app/update/{{target}}/{{arch}}/{{current_version}}"
-      ],
-      "pubkey": "REPLACE_WITH_YOUR_UPDATER_PUBLIC_KEY"
     }
   }
 }

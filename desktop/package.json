@@ -10,10 +10,12 @@
     "preview": "vite preview",
     "tauri": "tauri"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@rollup/rollup-win32-x64-msvc": "^4.65.1"
+  },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/cli": "^2",
     "vite": "^6"
   }
 }

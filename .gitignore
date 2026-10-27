@@ -2,3 +2,8 @@ node_modules/
 .kestrel/
 *.db
 *.db-*
+dist/
+target/
+desktop/dist/
+desktop/src-tauri/target/
+

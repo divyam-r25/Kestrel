@@ -285,13 +285,18 @@ function makeRpcPair(handlers) {
   server.listen(input, output);
 
   const lines = [];
+  const waiters = [];
   const rl = createInterface({ input: output, terminal: false });
-  rl.on('line', (l) => lines.push(JSON.parse(l)));
+  rl.on('line', (l) => {
+    const parsed = JSON.parse(l);
+    if (waiters.length) waiters.shift()(parsed);
+    else lines.push(parsed);
+  });
 
-  const send = (obj) => input.write(JSON.stringify(obj) + '\n');
+  const send = (obj) => input.write((typeof obj === 'string' ? obj : JSON.stringify(obj)) + '\n');
   const nextLine = () => new Promise((res) => {
     if (lines.length) return res(lines.shift());
-    output.once('data', () => res(lines.shift()));
+    waiters.push(res);
   });
 
   return { send, nextLine, lines, server, input };

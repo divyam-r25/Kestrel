@@ -10,36 +10,60 @@
  *  - Mic button (push-to-talk placeholder for voice)
  */
 
-import '../src/style.css';
+import './style.css';
 
 // ── Tauri IPC bridge ─────────────────────────────────────────────────────────
-// When running inside Tauri, we use the Tauri sidecar + command API.
-// In dev/browser mode, we fall back to a mock provider.
+// When running inside Tauri native shell: use Tauri invoke + listen APIs.
+// In browser/dev mode: fall back to the mock provider (clearly labelled).
+//
+// Event bus: multiple subscribers can register via rpcOnEvent().
+// This fixes the bug where sendMessage() was overwriting the approval handler.
+
+const _eventSubscribers = new Set();
 
 let rpcSend;      // (method, params) => Promise<result>
-let rpcOnEvent;   // (handler: (event) => void) => void
-let _eventHandler = null;
+let rpcSendApprovalRespond;  // (id, approved) => void  — only set in native mode
+let rpcOnEvent;   // (handler) => () => void  (returns unsubscribe fn)
+
+let _isMockMode = false;
 
 async function initRPC() {
+  rpcOnEvent = (handler) => {
+    _eventSubscribers.add(handler);
+    return () => _eventSubscribers.delete(handler); // unsubscribe
+  };
+
   try {
-    // Try to load Tauri API (available when running inside Tauri)
+    // Try to load Tauri API (only available inside Tauri native shell)
     const { invoke } = await import('@tauri-apps/api/core');
-    const { listen } = await import('@tauri-apps/api/event');
+    const { listen }  = await import('@tauri-apps/api/event');
 
     rpcSend = async (method, params) => {
-      return invoke('rpc_call', { method, params: JSON.stringify(params ?? {}) })
-        .then(r => JSON.parse(r));
+      const raw = await invoke('rpc_call', { method, params: JSON.stringify(params ?? {}) });
+      return JSON.parse(raw);
     };
-    rpcOnEvent = (handler) => {
-      _eventHandler = handler;
-      listen('kestrel-event', (e) => handler(e.payload));
+
+    rpcSendApprovalRespond = async (id, approved) => {
+      await invoke('approval_respond', { id, approved });
     };
-    console.log('[kestrel] Tauri IPC ready');
+
+    // Forward all kestrel-event notifications to all subscribers
+    await listen('kestrel-event', (e) => {
+      const payload = e.payload;
+      _eventSubscribers.forEach(h => h(payload));
+    });
+
+    console.log('[kestrel] Tauri IPC ready (native mode)');
   } catch {
-    // Not in Tauri — use mock for development/demo
-    console.warn('[kestrel] Tauri not available, using mock RPC');
+    // Not running inside Tauri — use mock for browser development
+    console.warn('[kestrel] MOCK MODE — Tauri not available. Data is simulated.');
+    _isMockMode = true;
     setupMockRPC();
   }
+}
+
+function emitMockEvent(ev) {
+  _eventSubscribers.forEach(h => h(ev));
 }
 
 function setupMockRPC() {
@@ -56,8 +80,6 @@ function setupMockRPC() {
     { seq: 4, ts: new Date(Date.now()-1800000).toISOString(), skill: 'memory.remember', decision: { allow: false, reason: 'untrusted content in context; user declined', prompted: true }, outcome: { ok: false }, tainted: true, durationMs: 0 },
     { seq: 5, ts: new Date(Date.now()-600000).toISOString(), skill: 'reminders.add', decision: { allow: true, prompted: false }, outcome: { ok: true }, tainted: false, durationMs: 5 },
   ];
-
-  let nextEventId = 100;
 
   rpcSend = async (method, params) => {
     await new Promise(r => setTimeout(r, 80)); // simulate latency
@@ -82,18 +104,17 @@ function setupMockRPC() {
           { name: 'shell.run', tier: 'blocked', pack: 'core', description: 'Run executable (off by default)' },
         ];
       case 'chat.send': {
-        // Simulate streaming
+        // Simulate streaming with emitMockEvent
         const steps = [
           { type: 'token', text: 'Let me search ' },
-          { type: 'token', text: 'your files for ' },
-          { type: 'token', text: 'that...\n\n' },
+          { type: 'token', text: 'your files for that...\n\n' },
           { type: 'tool', name: 'files.search', ok: true },
-          { type: 'token', text: 'Found 3 matching files in your DBMS folder:\n- DBMS_unit1.pdf\n- DBMS_unit2.pdf\n- dbms-lab-record.docx\n\nThe lab record was last modified 3 days ago.' },
-          { type: 'final', text: 'Found 3 matching files in your DBMS folder:\n- DBMS_unit1.pdf\n- DBMS_unit2.pdf\n- dbms-lab-record.docx\n\nThe lab record was last modified 3 days ago.' },
+          { type: 'token', text: 'Found 3 matching files in your DBMS folder:\n- DBMS_unit1.pdf\n- DBMS_unit2.pdf\n- dbms-lab-record.docx' },
+          { type: 'final', text: 'Found 3 matching files.' },
         ];
         let delay = 300;
         for (const s of steps) {
-          setTimeout(() => _eventHandler?.(s), delay);
+          setTimeout(() => emitMockEvent(s), delay);
           delay += s.type === 'token' ? 180 : 400;
         }
         return { text: 'Found 3 matching files.' };
@@ -103,17 +124,49 @@ function setupMockRPC() {
       case 'config.update': return { ok: true };
       case 'audit.list': return mockAudit.slice(-(params?.limit ?? 50)).reverse();
       case 'audit.verify': return { valid: true, entries: mockAudit.length, brokenAt: null };
-      case 'memory.list': return mockMemories;
+      case 'memory.list': {
+        if (params?.query) return mockMemories.filter(m => m.text.toLowerCase().includes(params.query.toLowerCase()));
+        return mockMemories;
+      }
       case 'memory.delete': {
         const idx = mockMemories.findIndex(m => m.id === params.id);
         if (idx !== -1) mockMemories.splice(idx, 1);
         return { deleted: idx !== -1 };
       }
       case 'memory.export': return mockMemories;
+      case 'ollama.health': return { ok: false, reason: 'Mock mode — no real Ollama connection' };
       default: throw new Error(`Unknown method: ${method}`);
     }
   };
-  rpcOnEvent = (handler) => { _eventHandler = handler; };
+
+  // Mock approval after 2 s (for demo purposes)
+  rpcSendApprovalRespond = async (_id, _approved) => {};
+}
+
+// ── Event normalizer ─────────────────────────────────────────────────────────
+function normalizeEvent(ev) {
+  if (!ev) return {};
+  const method = ev.method ?? ev.type ?? '';
+  const params = ev.params ?? {};
+
+  if (method === 'chat.token' || method === 'token') {
+    return { type: 'token', text: params.text ?? ev.text ?? '' };
+  }
+  if (method === 'chat.tool' || method === 'tool') {
+    return {
+      type: 'tool',
+      name: params.name ?? ev.name,
+      ok: params.ok ?? ev.ok,
+      limits: params.limits ?? ev.limits ?? [],
+    };
+  }
+  if (method === 'chat.final' || method === 'final') {
+    return { type: 'final', text: params.text ?? ev.text ?? '' };
+  }
+  if (method === 'chat.error' || method === 'error') {
+    return { type: 'error', message: params.message ?? ev.message ?? 'Unknown error' };
+  }
+  return { type: method, ...params, ...ev };
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -128,6 +181,8 @@ const state = {
   config: {},
   pendingApproval: null, // { skill, args, reason, tainted, resolve }
   recording: false,
+  ollamaStatus: null,    // { ok: bool, reason?: string }
+  serviceError: null,    // string if core service failed or terminated
 };
 
 // ── Render ───────────────────────────────────────────────────────────────────
@@ -137,6 +192,11 @@ function render() {
 }
 
 function buildShell() {
+  const dotClass = state.serviceError ? ' error' : (state.ollamaStatus && !state.ollamaStatus.ok ? ' warn' : '');
+  const statusLabel = state.serviceError
+    ? 'service offline'
+    : (state.ollamaStatus && !state.ollamaStatus.ok ? 'ollama offline' : (state.config?.privacy?.mode ?? 'offline'));
+
   return `
     ${buildApprovalOverlay()}
     <div class="titlebar">
@@ -145,8 +205,8 @@ function buildShell() {
         <span>Kestrel</span>
       </div>
       <div class="titlebar-status">
-        <span class="status-dot"></span>
-        <span>${state.config?.assistant?.name ?? 'assistant'} · ${state.config?.hardware?.tier ?? 'auto'} tier · ${state.config?.privacy?.mode ?? 'offline'}</span>
+        <span class="status-dot${dotClass}"></span>
+        <span>${state.config?.assistant?.name ?? 'assistant'} · ${state.config?.hardware?.tier ?? 'auto'} tier · ${statusLabel}</span>
       </div>
       <div class="titlebar-actions">
         <button class="icon-btn" id="btn-new-chat" title="New conversation">↺</button>
@@ -214,6 +274,19 @@ function buildChatView() {
       </div>
     </div>` : '';
 
+  const serviceBanner = state.serviceError ? `
+    <div style="background:rgba(239,68,68,0.15);border:1px solid var(--red);color:#fca5a5;padding:0.6rem 1rem;margin:0.75rem 1rem 0;border-radius:8px;font-size:0.8rem">
+      <strong style="color:var(--red)">⚠ Core Service Offline:</strong> ${state.serviceError}
+    </div>` : '';
+
+  const ollamaBanner = (state.ollamaStatus && !state.ollamaStatus.ok) ? `
+    <div style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);color:var(--text-1);padding:0.6rem 1rem;margin:0.75rem 1rem 0;border-radius:8px;font-size:0.8rem;display:flex;align-items:center;justify-content:space-between">
+      <div>
+        <strong style="color:var(--amber)">⚠ Ollama Offline:</strong> ${state.ollamaStatus.reason ?? 'Run "ollama serve" in a terminal'}
+      </div>
+      <button class="icon-btn" id="btn-retry-ollama" style="font-size:0.75rem;padding:0.25rem 0.6rem">Check ↺</button>
+    </div>` : '';
+
   const emptyState = state.messages.length === 0 ? `
     <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1rem;color:var(--text-3);">
       <div style="font-size:3rem">🦅</div>
@@ -228,6 +301,8 @@ function buildChatView() {
 
   return `
     <div class="chat-view">
+      ${serviceBanner}
+      ${ollamaBanner}
       <div class="messages" id="messages-list">
         ${emptyState}
         ${msgs}
@@ -534,6 +609,26 @@ function bindEvents() {
 
   // Settings
   document.getElementById('btn-save-settings')?.addEventListener('click', saveSettings);
+  document.getElementById('btn-clear-memory')?.addEventListener('click', async () => {
+    if (!confirm('Permanently delete all stored memories?')) return;
+    try {
+      const memories = await rpcSend('memory.list', { limit: 500 });
+      for (const m of memories) {
+        await rpcSend('memory.delete', { id: m.id });
+      }
+      await loadMemory();
+      render();
+    } catch (e) {
+      alert(`Failed to clear memory: ${e.message}`);
+    }
+  });
+  document.getElementById('btn-reset-audit')?.addEventListener('click', () => {
+    alert('The audit log is tamper-evident and append-only by design.\nTo start a fresh log, remove audit.jsonl from your .kestrel directory.');
+  });
+  document.getElementById('btn-retry-ollama')?.addEventListener('click', async () => {
+    await checkOllamaHealth();
+    render();
+  });
 
   // Approval
   document.getElementById('btn-approve')?.addEventListener('click', () => resolveApproval(true));
@@ -563,7 +658,9 @@ async function sendMessage() {
   let buffer = '';
   let assistantMsgIndex = null;
 
-  rpcOnEvent((ev) => {
+  // Register event handler for streaming tokens, tools, errors
+  const unsub = rpcOnEvent((rawEv) => {
+    const ev = normalizeEvent(rawEv);
     if (ev.type === 'token') {
       buffer += ev.text;
       if (assistantMsgIndex === null) {
@@ -581,16 +678,25 @@ async function sendMessage() {
       }
       scrollToBottom();
     } else if (ev.type === 'tool') {
-      state.messages.push({ role: 'assistant', type: 'tool', name: ev.name, ok: ev.ok, ts: Date.now() });
+      state.messages.push({ role: 'assistant', type: 'tool', name: ev.name, ok: ev.ok, limits: ev.limits, ts: Date.now() });
       render();
       scrollToBottom();
     } else if (ev.type === 'final') {
       state.isThinking = false;
       if (assistantMsgIndex === null) {
-        state.messages.push({ role: 'assistant', text: ev.text, ts: Date.now() });
+        state.messages.push({ role: 'assistant', text: ev.text ?? buffer, ts: Date.now() });
+      } else {
+        state.messages[assistantMsgIndex].text = ev.text ?? buffer;
       }
+      unsub?.(); // unregister this handler when done
       render();
       scrollToBottom();
+    } else if (ev.type === 'error' || ev.type === 'chat.error') {
+      const msg = ev.message ?? 'Unknown error';
+      state.isThinking = false;
+      state.messages.push({ role: 'assistant', text: `⚠ Error: ${msg}`, ts: Date.now() });
+      unsub?.();
+      render();
     }
   });
 
@@ -598,7 +704,8 @@ async function sendMessage() {
     await rpcSend('chat.send', { message: text });
   } catch (e) {
     state.isThinking = false;
-    state.messages.push({ role: 'assistant', text: `Error: ${e.message}`, ts: Date.now() });
+    state.messages.push({ role: 'assistant', text: `⚠ ${e.message}`, ts: Date.now() });
+    unsub?.();
     render();
   }
 }
@@ -681,26 +788,57 @@ function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
+async function checkOllamaHealth() {
+  try {
+    const health = await rpcSend('ollama.health', {});
+    state.ollamaStatus = health;
+  } catch (e) {
+    state.ollamaStatus = { ok: false, reason: e.message };
+  }
+}
+
 // ── Boot ─────────────────────────────────────────────────────────────────────
 async function boot() {
   await initRPC();
 
-  // Set up the approval handler (core service sends approval.request events)
+  // Global event handler: route approval.request from the Node service
   rpcOnEvent((ev) => {
-    if (ev.type === 'approval.request') {
+    // Server-initiated requests arrive as { id, method, params } (Tauri emits the raw message)
+    const method = ev.method ?? ev.type;
+    if (method === 'approval.request') {
+      const params = ev.params ?? ev;
+      const requestId = ev.id; // the JSON-RPC id the server is waiting on
       state.pendingApproval = {
-        ...ev,
-        resolve: (approved) => {
-          // Send approval.respond back via RPC notify
-          rpcSend('approval.respond', { approved });
+        ...params,
+        resolve: async (approved) => {
+          if (rpcSendApprovalRespond && requestId !== undefined) {
+            // Native mode: send a proper JSON-RPC response back via Rust command
+            await rpcSendApprovalRespond(requestId, approved);
+          } else {
+            // Mock mode: no-op
+          }
         },
       };
       render();
+    } else if (method === 'service.status') {
+      const params = ev.params ?? ev;
+      if (!params.running) {
+        state.serviceError = params.error ?? 'Core service process exited unexpectedly';
+        render();
+      }
     }
   });
 
+  // Show mock mode banner
+  if (_isMockMode) {
+    const banner = document.createElement('div');
+    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#92400e;color:#fef3c7;padding:0.4rem 1rem;font-size:0.78rem;text-align:center;z-index:9999;font-weight:600';
+    banner.textContent = '⚠ MOCK MODE — running in browser without Tauri. Data is simulated. Open with: npm run tauri dev';
+    document.body.prepend(banner);
+  }
+
   // Load initial data in parallel
-  await Promise.all([loadConfig(), loadSkills()]);
+  await Promise.all([loadConfig(), loadSkills(), checkOllamaHealth()]);
   render();
 }
 

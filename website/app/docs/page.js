@@ -1,9 +1,6 @@
+'use client';
 import Link from 'next/link';
 
-export const metadata = {
-  title: 'Kestrel Docs — Install, Skills, Privacy, Security',
-  description: 'Complete documentation for Kestrel: installation guide, skill catalog, permission model, privacy data map, and SDK reference.',
-};
 
 const SECTIONS = [
   {

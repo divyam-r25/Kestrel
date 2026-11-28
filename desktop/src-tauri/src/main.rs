@@ -26,6 +26,7 @@ const ALLOWED: &[&str] = &[
     "roots.list", "roots.add", "roots.remove",
     "audit.list", "audit.verify", "audit.archive",
     "memory.list", "memory.delete", "memory.export", "memory.clear",
+    "ollama.health",
 ];
 
 struct Core {

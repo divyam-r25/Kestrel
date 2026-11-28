@@ -276,10 +276,10 @@ function CTA() {
   return (
     <section className="section" style={{ textAlign: 'center', padding: '8rem 0' }}>
       <div className="container">
-        <div className="hero-eyebrow" style={{ justifyContent: 'center' }}>🚀 Private beta — 30 seats</div>
+        <div className="hero-eyebrow" style={{ justifyContent: 'center' }}>🚧 Pre-release — run from source</div>
         <h2 style={{ marginBottom: '1rem' }}>Ready to own your AI?</h2>
         <p style={{ maxWidth: '500px', margin: '0 auto 2.5rem' }}>
-          Answer the questionnaire, download the installer, and have your private assistant running in under 10 minutes.
+          Answer the questionnaire to generate your config, then follow the README to run the engine from source. The Windows installer is coming.
         </p>
         <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
           <Link href="/setup" className="btn btn-primary" id="cta-bottom-setup">Set up my assistant →</Link>
@@ -313,7 +313,7 @@ function Footer() {
             <h4>Security</h4>
             <Link href="/docs/privacy" className="footer-link">Privacy policy</Link>
             <Link href="/docs/security" className="footer-link">Security model</Link>
-            <Link href="https://github.com" className="footer-link">SECURITY.md</Link>
+            <Link href="https://github.com/divyam-r25/Kestrel" className="footer-link">SECURITY.md</Link>
           </div>
           <div className="footer-col">
             <h4>Legal</h4>

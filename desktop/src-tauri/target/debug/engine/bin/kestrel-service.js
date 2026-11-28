@@ -146,7 +146,12 @@ const applyNewConfig = (next) => {
   app.policy.enabled = new Set(config.skills.enabled); app.policy.setPrivacyMode(config.privacy.mode); app.policy.setStrictness(config.policy.strictness);
   persist();
 };
-rpc.on('config.setup', ({ answers }) => { applyNewConfig(generateConfig(answers, ALL_SKILLS)); return { ok: true, warnings: config.warnings }; });
+rpc.on('config.setup', (params) => {
+  // Accept { answers } (CLI) or a direct config patch { assistant, privacy, … } (onboarding)
+  const answers = params?.answers ?? params ?? {};
+  applyNewConfig(generateConfig(answers, ALL_SKILLS));
+  return { ok: true, warnings: config.warnings };
+});
 rpc.on('config.import', ({ config: raw }) => { const s = sanitizeConfig(raw, ALL_SKILLS); applyNewConfig(s.config); return { ok: true, issues: s.issues }; });
 
 // ── allowed folders ──

@@ -1,6 +1,9 @@
-'use client';
 import Link from 'next/link';
 
+export const metadata = {
+  title: 'Kestrel Docs — Install, Skills, Privacy, Security',
+  description: 'Complete documentation for Kestrel: installation guide, skill catalog, permission model, privacy data map, and SDK reference.',
+};
 
 const SECTIONS = [
   {
@@ -221,9 +224,7 @@ export default function DocsPage() {
         <nav style={{ width: '200px', flexShrink: 0, position: 'sticky', top: '6rem', alignSelf: 'flex-start' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>Contents</div>
           {SECTIONS.map(s => (
-            <a key={s.id} href={`#${s.id}`} style={{ display: 'block', padding: '0.35rem 0', color: 'var(--text-secondary)', textDecoration: 'none', fontSize: '0.875rem', transition: 'color 0.15s' }}
-              onMouseOver={e => e.currentTarget.style.color = 'var(--text-primary)'}
-              onMouseOut={e => e.currentTarget.style.color = 'var(--text-secondary)'}>
+            <a key={s.id} href={`#${s.id}`} className="nav-link" style={{ display: 'block', padding: '0.35rem 0', fontSize: '0.875rem' }}>
               {s.icon} {s.title}
             </a>
           ))}

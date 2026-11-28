@@ -36,9 +36,9 @@ export const gitSummary = defineSkill({
   inputSchema: { type: 'object', required: ['repo'], properties: {
     repo: { type: 'string' }, commits: { type: 'integer', minimum: 1, maximum: 30, default: 5 } } },
   async run({ repo, commits }, ctx) {
-    const dir = resolveInRoots(repo, ctx.roots);
+    const dir = resolveInRoots(repo, ctx.roots, ctx.sandboxOpts);
     // Hardening: a hostile repo can set core.fsmonitor etc. to run commands. Disable config that executes code.
-    const base = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '--no-pager', '-C', dir];
+    const base = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.ext.allow=never', '--no-pager', '-C', dir];
     const env = { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' };
     const st = await ctx.exec('git', [...base, 'status', '--porcelain=v1', '-b'], { env });
     if (st.code !== 0) throw new Error(`not a git repository or git failed: ${st.stderr.trim().slice(0, 200)}`);

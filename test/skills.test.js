@@ -7,7 +7,7 @@ import { Session } from '../src/core/taint.js';
 import { parseListeners } from '../src/skills/dev.js';
 import { makeApp } from './helpers.js';
 
-test('files.search finds by name, respects roots, skips symlinks', async () => {
+test('files.search finds by name, respects roots, skips symlinks', { skip: process.platform === 'win32' && 'needs POSIX symlinks or sleep' }, async () => {
   const a = makeApp();
   mkdirSync(join(a.dir, 'sem5/dbms'), { recursive: true });
   writeFileSync(join(a.dir, 'sem5/dbms/DBMS_unit1.pdf'), 'x');

@@ -1,0 +1,18 @@
+{
+  "name": "kestrel-assistant",
+  "version": "0.2.0",
+  "description": "Local-first, privacy-first personal AI assistant core: skills with permission tiers, tamper-evident audit log, prompt-injection containment.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "kestrel": "./bin/kestrel.js"
+  },
+  "scripts": {
+    "test": "node --no-warnings --test test/*.test.js",
+    "start": "node --no-warnings bin/kestrel.js",
+    "sync:website": "node --no-warnings scripts/sync-website.js"
+  }
+}

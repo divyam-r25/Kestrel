@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAssistant } from '../src/app.js';
@@ -9,7 +9,8 @@ export function tmp() {
 }
 export function makeApp(over = {}) {
   const t = tmp();
-  const dd = over.dataDir ?? join(t.dir, 'data');
-  const app = createAssistant({ dataDir: dd, roots: [t.dir], ...over, dataDir: dd });
-  return { ...app, dir: t.dir, dataDir: dd, cleanup: () => { app.close(); t.cleanup(); } };
+  const dataDir = over.dataDir ?? join(t.dir, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  const app = createAssistant({ dataDir, roots: [t.dir], ...over });
+  return { ...app, dir: t.dir, dataDir, cleanup: () => { app.close(); t.cleanup(); } };
 }

@@ -1,0 +1,14 @@
+C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/e46f06909ea46b76\out\serde-e46f06909ea46b76.d: C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/a29d58727a11b928\out/private.rs
+
+C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/e46f06909ea46b76\out\libserde-e46f06909ea46b76.rlib: C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/a29d58727a11b928\out/private.rs
+
+C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/e46f06909ea46b76\out\libserde-e46f06909ea46b76.rmeta: C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/a29d58727a11b928\out/private.rs
+
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs:
+C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\serde/a29d58727a11b928\out/private.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\divya\\Desktop\\kestrel\\desktop\\src-tauri\\target\\debug\\build\\serde/a29d58727a11b928\\out

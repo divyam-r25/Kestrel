@@ -1,20 +1,14 @@
 /**
  * GET /api/releases/latest
- * Returns the latest release metadata. In production, read from a DB or static manifest.
+ * Returns real release metadata from lib/release.js. While no installer has been published it says so
+ * explicitly instead of returning made-up URLs or checksums.
  */
 import { NextResponse } from 'next/server';
-
-const LATEST = {
-  version: '0.5.0-beta',
-  channel: 'beta',
-  date: '2026-10-27',
-  checksumSHA256: '4b3e1d2c9f0a8b7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e',
-  installerUrl: 'https://releases.kestrel.app/kestrel-0.5.0-beta-setup.exe',
-  releaseNotesUrl: 'https://github.com/kestrel-app/kestrel/releases/tag/v0.5.0-beta',
-  minOS: 'Windows 10 22H2',
-  sizeMB: 48,
-};
+import { RELEASE } from '../../../../lib/release.js';
 
 export async function GET() {
-  return NextResponse.json(LATEST);
+  const body = RELEASE.available
+    ? { available: true, ...RELEASE }
+    : { available: false, message: 'The Windows beta has not been published yet.', requirements: RELEASE.requirements };
+  return NextResponse.json(body, { headers: { 'Cache-Control': 'no-store' } });
 }

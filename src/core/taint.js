@@ -35,7 +35,7 @@ export function scanInjection(text) {
 }
 
 export function fence(text, source) {
-  const safe = String(text).replaceAll("</untrusted", "<\\/untrusted");
+  const safe = String(text).replace(/<\s*\/?\s*untrusted/gi, (m) => "<\\" + m.slice(1));
   return `<untrusted source="${source}">\n${safe}\n</untrusted>`;
 }
 

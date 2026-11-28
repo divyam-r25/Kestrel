@@ -1,290 +1,173 @@
 #!/usr/bin/env node
 /**
- * Kestrel core service — started by the Tauri desktop shell (or directly for testing).
- * Speaks JSON-RPC 2.0 over stdio. Each line in = one JSON message.
- * Each line out = one JSON response or notification.
+ * Kestrel core service: started by the desktop shell, speaks JSON-RPC 2.0 over stdio.
  *
- * All paths are resolved relative to this file so the service works regardless of CWD.
+ * Requests (client -> service):
+ *   status.get, skills.list
+ *   chat.send {message, sessionId?} | chat.cancel {sessionId?} | chat.reset {sessionId?}
+ *   approval.respond {id, approved}
+ *   config.get | config.update {patch} | config.import {config} | config.setup {answers}
+ *   roots.list | roots.add {path} | roots.remove {path}
+ *   audit.list {limit?} | audit.verify | audit.archive
+ *   memory.list {query?, kind?, limit?} | memory.delete {id} | memory.export | memory.clear {confirm:true}
  *
- * Methods:
- *   skills.list           → [{name, tier, pack, description}]
- *   chat.send {message, resetSession?}  → streams token/tool/final events, returns {text}
- *   chat.cancel {}        → {cancelled: true}
- *   config.get {}         → current config object
- *   config.update {patch} → {ok: true}  (only safe fields accepted)
- *   audit.list {limit?}   → [{seq, ts, skill, decision, outcome, …}]
- *   audit.verify {}       → {valid, entries, brokenAt}
- *   memory.list {query?, limit?} → [{id, kind, text, source, created}]
- *   memory.delete {id}    → {deleted: bool}
- *   memory.export {}      → [{id, kind, text, source, created}]
- *   ollama.health {}      → {ok, reason?}
- *
- * Push events (server → client, no id):
- *   chat.token  {text}
- *   chat.tool   {name, ok, limits}
- *   chat.final  {text}
- *   chat.error  {message}
- *   approval.request {skill, args, reason, tainted, sources}
- *
- * Client → server replies (client sends a JSON-RPC response to a server request):
- *   {jsonrpc:'2.0', id:<approval-request-id>, result:{approved:true|false}}
+ * Notifications (service -> client), method name is the event type:
+ *   chat.token {text} | chat.tool {name, ok, evidence, limits} | chat.final {text} | chat.error {message} | chat.cancelled
+ *   approval.request {id, skill, args, reason, tainted, sources, sessionId} | approval.closed {id, approved, why}
  */
-
-import { createRequire } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { delimiter } from 'node:path';
+import { createAssistant } from '../src/app.js';
+import { Session } from '../src/core/taint.js';
+import { AuditLog } from '../src/core/audit.js';
+import { ALL_SKILLS } from '../src/skills/index.js';
+import { runAgent, trimHistory } from '../src/agent/loop.js';
+import { OllamaProvider, ProviderError } from '../src/agent/providers.js';
+import { JsonRpcServer, rpcError } from '../src/ipc/server.js';
+import { loadConfig, loadLocal, saveLocal, writeJsonAtomic, defaultRoots, validateRoot, sanitizeConfig } from '../src/core/config-store.js';
+import { generateConfig, buildPersona, TONES, PRIVACY, STRICTNESS, NAME_RE } from '../src/core/config.js';
+import { detect } from '../src/core/hardware.js';
 
-// Protocol protection: ensure any unexpected console logging is sent to stderr
-// so that only framed JSON-RPC 2.0 lines are transmitted over stdout.
-console.log = (...args) => console.error(...args);
-console.info = (...args) => console.error(...args);
-
-// Resolve all imports relative to THIS file, not CWD (fixes bug #9)
-// On Windows, Node.js ESM requires file:// URLs for dynamic import() — raw
-// C:\... paths are rejected. Use pathToFileURL to convert safely.
-const __dir = dirname(fileURLToPath(import.meta.url));
-const root  = join(__dir, '..');
-const toURL = (p) => pathToFileURL(p).href;
-
-const { createAssistant } = await import(toURL(join(root, 'src/app.js')));
-const { Session }         = await import(toURL(join(root, 'src/core/taint.js')));
-const { AuditLog }        = await import(toURL(join(root, 'src/core/audit.js')));
-const { ALL_SKILLS }      = await import(toURL(join(root, 'src/skills/index.js')));
-const { runAgent }        = await import(toURL(join(root, 'src/agent/loop.js')));
-const { OllamaProvider }  = await import(toURL(join(root, 'src/agent/providers.js')));
-const { JsonRpcServer }   = await import(toURL(join(root, 'src/ipc/server.js')));
-const { loadConfigFile, saveConfigFile, BLOCKED_SKILLS } = await import(toURL(join(root, 'src/core/config.js')));
-
-// ── Data directory ────────────────────────────────────────────────────────────
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const dataDir = process.env.KESTREL_HOME ?? join(homedir(), '.kestrel');
-mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+mkdirSync(dataDir, { recursive: true });
+const log = (...a) => process.stderr.write(`[kestrel-core] ${a.join(' ')}\n`);
+process.on('unhandledRejection', (e) => log('unhandled rejection:', e?.stack ?? e));
 
+// ── config (sanitised on every load; downloaded files can never grant power) ──
+const loaded = loadConfig(dataDir, ALL_SKILLS);
+let config = loaded.config;
+const configIssues = [...loaded.issues];
+let local = loadLocal(dataDir, ALL_SKILLS);
 const configPath = join(dataDir, 'config.json');
-let config = loadConfigFile(configPath);
+if (config.hardware.autoDetect) { config.hardware = { ...detect(), autoDetect: false }; writeJsonAtomic(configPath, config); }
 
-// ── Provider ──────────────────────────────────────────────────────────────────
-function resolveProvider() {
-  const isOffline = (config?.privacy?.mode ?? 'offline') === 'offline';
-  const host  = process.env.KESTREL_OLLAMA_HOST  ?? config?.ollama?.host  ?? 'http://127.0.0.1:11434';
-  
-  // Security: In offline privacy mode, disallow remote / cloud endpoints
-  if (isOffline) {
-    try {
-      const u = new URL(host);
-      const isLoopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname);
-      if (!isLoopback) {
-        process.stderr.write(`[kestrel-core] WARN: offline privacy mode disallows remote host ${host}. Falling back to 127.0.0.1:11434\n`);
-      }
-    } catch {}
-  }
+const envRootList = (process.env.KESTREL_ROOTS ?? '').split(delimiter).filter(Boolean);
+const envRoots = envRootList.length ? envRootList : null;
+const rootList = () => envRoots ?? [...new Set([...defaultRoots(), ...local.roots])];
+const roots = rootList();
 
-  const model = process.env.KESTREL_OLLAMA_MODEL ?? config?.ollama?.model ?? guessModel(config?.hardware);
-  return new OllamaProvider({ host, model });
-}
-
-function guessModel(hardware) {
-  const tier = hardware?.tier;
-  if (tier === 'lite')     return 'llama3.2:1b';
-  if (tier === 'pro')      return 'llama3.1:8b'; // 8-14B class; 70B is unsupported on laptop RAM
-  return 'llama3.1:8b';   // standard / auto / unknown
-}
-
-const provider = resolveProvider();
-
-// ── Assistant ─────────────────────────────────────────────────────────────────
 const rpc = new JsonRpcServer();
+const emit = (type, data = {}) => rpc.notify(type, data);
 
-const approver = (req) =>
-  rpc.request('approval.request', req).then((r) => !!r?.approved);
-
-const app = createAssistant({
-  dataDir,
-  config,
-  roots: [homedir()],
-  approver,
+// ── approvals: UI answers with approval.respond {id, approved}; unanswered requests expire (deny) ──
+const approvals = new Map();
+let approvalSeq = 0;
+const APPROVAL_TIMEOUT_MS = Number(process.env.KESTREL_APPROVAL_TIMEOUT_MS ?? 120_000);
+const requestApproval = (req) => new Promise((resolve) => {
+  const id = ++approvalSeq;
+  const finish = (approved, why) => {
+    if (!approvals.has(id)) return;
+    clearTimeout(timer); approvals.delete(id); resolve(approved);
+    emit('approval.closed', { id, approved, why });
+  };
+  const timer = setTimeout(() => finish(false, 'expired'), APPROVAL_TIMEOUT_MS);
+  approvals.set(id, { finish, sessionId: req.sessionId });
+  emit('approval.request', { id, ...req });
 });
 
-// ── Session state ─────────────────────────────────────────────────────────────
-let currentAC      = null;   // AbortController for the active chat.send
-let currentSession = new Session();
-let conversationHistory = []; // persists across turns in the same session
+const app = createAssistant({ dataDir, config: { ...config, skills: { ...config.skills, autoApprove: local.autoApprove, unlockedBlocked: local.unlockedBlocked } }, roots, approver: requestApproval, extraApps: local.extraApps });
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-function assertString(v, name) {
-  if (typeof v !== 'string' || !v.trim()) {
-    const e = new Error(`${name} must be a non-empty string`);
-    e.rpcCode = -32602; // Invalid params
-    throw e;
-  }
-}
+// ── model provider chosen from the hardware plan ──
+const modelFor = (hw) => process.env.KESTREL_MODEL ?? (hw.tier === 'lite' ? 'llama3.2:3b' : 'llama3.1:8b');
+const provider = new OllamaProvider({ model: modelFor(config.hardware), host: process.env.KESTREL_OLLAMA_HOST ?? 'http://127.0.0.1:11434', numCtx: config.hardware.llm?.contextTokens ?? 4096 });
 
-// ── Methods ───────────────────────────────────────────────────────────────────
+// ── conversations: each has its own taint state and history ──
+const sessions = new Map();
+const getConv = (id = 'default') => { if (!sessions.has(id)) sessions.set(id, { session: new Session(), history: [], run: null }); return sessions.get(id); };
+const cancelConv = (conv) => {
+  conv.run?.ac.abort();
+  for (const a of approvals.values()) if (a.sessionId === conv.session.id) a.finish(false, 'cancelled');
+};
+const friendly = (e) => (e instanceof ProviderError ? e.message : `Something went wrong: ${e.message}`);
 
-rpc.on('skills.list', () =>
-  ALL_SKILLS.map((s) => ({ name: s.name, tier: s.tier, pack: s.pack, description: s.description }))
-);
+rpc.on('status.get', async () => ({
+  version: VERSION, assistant: config.assistant.name, privacyMode: config.privacy.mode, strictness: config.policy.strictness,
+  hardware: config.hardware, model: provider.model, roots: rootList(), configIssues, ollama: await provider.ping(),
+}));
 
-rpc.on('chat.send', async ({ message, resetSession } = {}) => {
-  assertString(message, 'message');
+rpc.on('ollama.health', () => provider.healthCheck());
 
-  if (resetSession) {
-    currentSession = new Session();
-    conversationHistory = [];
-  }
+rpc.on('skills.list', () => ALL_SKILLS.map((s) => ({ name: s.name, tier: s.tier, pack: s.pack, description: s.description, enabled: app.policy.isEnabled(s.name) && s.tier !== 'blocked' })));
 
-  // Cancel any in-flight generation
-  if (currentAC) { currentAC.abort(); currentAC = null; }
-  currentAC = new AbortController();
-  const ac = currentAC;
-
-  const systemPrompt  = config?.assistant?.persona ?? 'You are a local AI assistant. Answer briefly and accurately.';
-  const profile       = config?.hardware?.schemaProfile ?? 'full';
-
-  let finalText = '';
-
+rpc.on('chat.send', async ({ message, sessionId = 'default' }) => {
+  if (typeof message !== 'string' || !message.trim()) throw rpcError(-32602, 'message is required');
+  const conv = getConv(sessionId);
+  if (conv.run) throw rpcError(-32001, 'a request is already running; cancel it first');
+  const ac = new AbortController();
+  conv.run = { ac };
+  const text = message.trim().slice(0, 8000);
   try {
-    const result = await runAgent({
-      provider,
-      registry: app.registry,
-      session: currentSession,
-      userText: message,
-      systemPrompt,
-      profile,
-      maxSteps: 8,
-      signal: ac.signal,              // actually cancels the HTTP request now
-      conversationHistory,
-      onEvent: (ev) => {
-        if (ac.signal.aborted) return;
-        if (ev.type === 'token') {
-          finalText += ev.text;
-          rpc.notify('chat.token', { text: ev.text });
-        } else if (ev.type === 'tool') {
-          rpc.notify('chat.tool', { name: ev.name, ok: ev.ok, limits: ev.limits });
-        }
-        // 'final' is emitted below after we have the complete text
-      },
+    const out = await runAgent({
+      provider, registry: app.registry, session: conv.session, userText: text, history: conv.history,
+      systemPrompt: buildPersona(config.assistant), profile: config.hardware.schemaProfile ?? 'compact', maxSteps: 8, signal: ac.signal,
+      onEvent: ({ type, ...data }) => { if (!ac.signal.aborted) emit(`chat.${type}`, data); },
     });
-
-    if (!ac.signal.aborted) {
-      // Persist successful turns into conversation history
-      // (Keep system + history manageable; drop system message from history)
-      conversationHistory = result.messages.slice(1); // drop the system message
-      if (conversationHistory.length > 40) conversationHistory = conversationHistory.slice(-40);
-
-      rpc.notify('chat.final', { text: result.text });
-      return { text: result.text };
-    }
-    return { text: '', cancelled: true };
+    if (out.cancelled || ac.signal.aborted) { emit('chat.cancelled'); return { cancelled: true, text: '' }; }
+    conv.history.push({ role: 'user', content: text }, { role: 'assistant', content: out.text });
+    trimHistory(conv.history);
+    emit('chat.final', { text: out.text, tainted: conv.session.tainted });
+    return { text: out.text, tainted: conv.session.tainted };
   } catch (e) {
-    if (e.name === 'AbortError') return { text: '', cancelled: true };
-    if (!ac.signal.aborted) rpc.notify('chat.error', { message: e.message });
-    throw e;
-  } finally {
-    if (currentAC === ac) currentAC = null;
-  }
+    if (ac.signal.aborted) { emit('chat.cancelled'); return { cancelled: true, text: '' }; }
+    emit('chat.error', { message: friendly(e) });
+    throw rpcError(-32000, friendly(e));
+  } finally { conv.run = null; }
 });
 
-rpc.on('chat.cancel', () => {
-  if (currentAC) { currentAC.abort(); currentAC = null; }
-  return { cancelled: true };
+rpc.on('chat.cancel', ({ sessionId = 'default' } = {}) => { const c = sessions.get(sessionId); const running = !!c?.run; if (c) cancelConv(c); return { cancelled: running }; });
+rpc.on('chat.reset', ({ sessionId = 'default' } = {}) => { const c = sessions.get(sessionId); if (c) cancelConv(c); sessions.set(sessionId, { session: new Session(), history: [], run: null }); return { ok: true }; });
+
+rpc.on('approval.respond', ({ id, approved }) => {
+  const a = approvals.get(Number(id));
+  if (!a) throw rpcError(-32602, 'that approval request is no longer pending');
+  a.finish(approved === true, 'user');
+  return { ok: true };
 });
 
-rpc.on('config.get', () => config ?? {});
-
-rpc.on('config.update', ({ patch } = {}) => {
-  if (!patch || typeof patch !== 'object') {
-    const e = new Error('patch must be an object'); e.rpcCode = -32602; throw e;
-  }
-  const current = loadConfigFile(configPath);
-  
-  // Security checks: ensure blocked skills cannot be enabled or auto-approved via patch
-  if (patch.skills?.autoApprove) {
-    for (const s of patch.skills.autoApprove) {
-      if (BLOCKED_SKILLS.includes(s)) {
-        const e = new Error(`Security restriction: blocked skill "${s}" cannot be auto-approved`);
-        e.rpcCode = -32602;
-        throw e;
-      }
-    }
-  }
-
-  // Safe patch application
-  if (patch.assistant) {
-    if (typeof patch.assistant.name === 'string' && patch.assistant.name.trim()) {
-      current.assistant.name = patch.assistant.name.trim().slice(0, 24);
-    }
-    if (typeof patch.assistant.tone === 'string') {
-      current.assistant.tone = patch.assistant.tone;
-    }
-  }
-  if (patch.privacy) {
-    if (typeof patch.privacy.mode === 'string') {
-      current.privacy.mode = patch.privacy.mode;
-      if (current.privacy.mode === 'offline') {
-        current.privacy.cloudModelAllowed = false;
-      } else if (current.privacy.mode === 'hybrid') {
-        current.privacy.cloudModelAllowed = Boolean(patch.privacy.cloudModelAllowed);
-      }
-    }
-  }
-
-  saveConfigFile(configPath, current);
-  config = current;
-  return { ok: true, config };
+// ── config ──
+const persist = () => writeJsonAtomic(configPath, config);
+rpc.on('config.get', () => ({ ...config, assistant: { ...config.assistant, persona: undefined }, local: { roots: rootList(), autoApprove: local.autoApprove } }));
+rpc.on('config.update', ({ patch }) => {
+  const p = patch ?? {};
+  if (typeof p !== 'object' || Array.isArray(p) || p === null) throw rpcError(-32602, 'patch must be an object');
+  if (p.assistant?.name !== undefined) { if (!NAME_RE.test(String(p.assistant.name).trim())) throw rpcError(-32602, 'name must be 2-24 letters or numbers'); config.assistant.name = String(p.assistant.name).trim(); }
+  if (p.assistant?.tone !== undefined) { if (!TONES.includes(p.assistant.tone)) throw rpcError(-32602, `tone must be one of ${TONES}`); config.assistant.tone = p.assistant.tone; }
+  if (p.privacy?.mode !== undefined) { if (!PRIVACY.includes(p.privacy.mode)) throw rpcError(-32602, `privacy mode must be one of ${PRIVACY}`); config.privacy = { mode: p.privacy.mode, cloudModelAllowed: p.privacy.mode === 'hybrid' }; app.policy.setPrivacyMode(p.privacy.mode); }
+  if (p.policy?.strictness !== undefined) { if (!STRICTNESS.includes(p.policy.strictness)) throw rpcError(-32602, `strictness must be one of ${STRICTNESS}`); config.policy = { strictness: p.policy.strictness }; app.policy.setStrictness(p.policy.strictness); }
+  config.assistant.persona = buildPersona(config.assistant);
+  persist();
+  return { ok: true };
 });
+const applyNewConfig = (next) => {
+  config = next; if (config.hardware.autoDetect) config.hardware = { ...detect(), autoDetect: false };
+  app.policy.enabled = new Set(config.skills.enabled); app.policy.setPrivacyMode(config.privacy.mode); app.policy.setStrictness(config.policy.strictness);
+  persist();
+};
+rpc.on('config.setup', ({ answers }) => { applyNewConfig(generateConfig(answers, ALL_SKILLS)); return { ok: true, warnings: config.warnings }; });
+rpc.on('config.import', ({ config: raw }) => { const s = sanitizeConfig(raw, ALL_SKILLS); applyNewConfig(s.config); return { ok: true, issues: s.issues }; });
 
-rpc.on('audit.list', ({ limit = 50 } = {}) => {
-  const n = Number(limit);
-  const safeLimit = Number.isFinite(n) && n > 0 ? Math.min(n, 500) : 50;
-  const entries = AuditLog.read(join(dataDir, 'audit.jsonl'));
-  return entries.slice(-safeLimit).reverse();
+// ── allowed folders ──
+rpc.on('roots.list', () => ({ roots: rootList(), editable: !envRoots }));
+rpc.on('roots.add', ({ path }) => {
+  if (envRoots) throw rpcError(-32000, 'folders are fixed by KESTREL_ROOTS');
+  try { validateRoot(path, dataDir); } catch (e) { throw rpcError(-32602, e.message); }
+  local = { ...local, roots: [...new Set([...local.roots, path])] }; saveLocal(dataDir, local); app.ctx.roots = rootList();
+  return { roots: app.ctx.roots };
 });
+rpc.on('roots.remove', ({ path }) => { local = { ...local, roots: local.roots.filter((r) => r !== path) }; saveLocal(dataDir, local); app.ctx.roots = rootList(); return { roots: app.ctx.roots }; });
 
+// ── audit & memory ──
+rpc.on('audit.list', ({ limit = 50 } = {}) => AuditLog.read(join(dataDir, 'audit.jsonl'), { limit: Math.min(Number(limit) || 50, 500) }).reverse());
 rpc.on('audit.verify', () => AuditLog.verify(join(dataDir, 'audit.jsonl')));
+rpc.on('audit.archive', () => app.audit.archive());
 
-rpc.on('audit.clear', () => {
-  const auditPath = join(dataDir, 'audit.jsonl');
-  try {
-    writeFileSync(auditPath, '', { mode: 0o600 });
-    return { cleared: true };
-  } catch (e) {
-    const err = new Error(`Failed to reset audit log: ${e.message}`);
-    err.rpcCode = -32603;
-    throw err;
-  }
-});
+rpc.on('memory.list', ({ query = '', kind = null, limit = 50 } = {}) => (query ? app.memory.recall(query, { limit, kind }) : app.memory.all({ limit: Math.min(Number(limit) || 50, 1000), kind })));
+rpc.on('memory.delete', ({ id }) => ({ deleted: app.memory.forget(Number(id)) }));
+rpc.on('memory.export', () => app.memory.all());
+rpc.on('memory.clear', ({ confirm }) => { if (confirm !== true) throw rpcError(-32602, 'confirm: true is required'); return { deleted: app.memory.clear() }; });
 
-rpc.on('memory.list', ({ query = '', limit = 20 } = {}) => {
-  const safeLimit = Math.min(Number(limit) || 20, 200);
-  if (query && String(query).trim()) {
-    return app.memory.recall(String(query), { limit: safeLimit });
-  }
-  return app.memory.listAll({ limit: safeLimit });
-});
-
-rpc.on('memory.delete', ({ id } = {}) => {
-  if (id === undefined || id === null) {
-    const e = new Error('id is required'); e.rpcCode = -32602; throw e;
-  }
-  return { deleted: app.memory.forget(Number(id)) };
-});
-
-rpc.on('memory.export', () => app.memory.exportAll());
-
-rpc.on('memory.import', ({ memories = [], reminders = [], overwrite = false } = {}) => {
-  return app.memory.importAll({ memories, reminders, overwrite });
-});
-
-rpc.on('memory.clear', () => app.memory.clear());
-
-rpc.on('ollama.health', async () => provider.healthCheck());
-
-// ── Start ─────────────────────────────────────────────────────────────────────
 rpc.listen(process.stdin, process.stdout);
-process.stderr.write(`[kestrel-core] started  dataDir=${dataDir}  model=${provider.model}  host=${provider.host}\n`);
-
-// Graceful shutdown
-process.on('SIGTERM', () => { app.close(); process.exit(0); });
-process.on('SIGINT',  () => { app.close(); process.exit(0); });
+log(`started v${VERSION}; model=${provider.model}; roots=${roots.length}; privacy=${config.privacy.mode}`);

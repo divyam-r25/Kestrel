@@ -1,8 +1,8 @@
 import os from 'node:os';
 import { readdirSync, lstatSync, openSync, readSync, closeSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { defineSkill } from '../core/skill.js';
-import { resolveInRoots } from '../core/sandbox.js';
+import { resolveInRoots, isProtectedPath } from '../core/sandbox.js';
 
 const SKIP = new Set(['node_modules', '.git', '$RECYCLE.BIN', 'System Volume Information', 'AppData']);
 
@@ -24,7 +24,7 @@ export const filesSearch = defineSkill({
     root: { type: 'string', description: 'Folder to search; must be inside an allowed root' },
     maxResults: { type: 'integer', minimum: 1, maximum: 100, default: 20 } } },
   async run({ query, root, maxResults }, ctx) {
-    const base = resolveInRoots(root ?? ctx.roots[0], ctx.roots);
+    const base = resolveInRoots(root ?? ctx.roots[0], ctx.roots, ctx.sandboxOpts);
     const q = query.toLowerCase();
     const found = [];
     let visited = 0, truncated = false;
@@ -37,7 +37,8 @@ export const filesSearch = defineSkill({
         if (++visited > 20000) { truncated = true; queue.length = 0; break; }
         if (e.isSymbolicLink() || SKIP.has(e.name)) continue;
         const full = join(dir, e.name);
-        if (e.name.toLowerCase().includes(q)) { found.push({ path: full, type: e.isDirectory() ? 'dir' : 'file' }); if (found.length >= maxResults) break; }
+        if (isProtectedPath(full, ctx.sandboxOpts?.protectedPaths)) continue; // never list or descend into credentials/assistant data
+        if (e.name.toLowerCase().includes(q)) { found.push({ path: full.split(sep).join('/'), type: e.isDirectory() ? 'dir' : 'file' }); if (found.length >= maxResults) break; }
         if (e.isDirectory() && depth < 6) queue.push([full, depth + 1]);
       }
     }
@@ -53,7 +54,7 @@ export const filesReadText = defineSkill({
   inputSchema: { type: 'object', required: ['path'], properties: {
     path: { type: 'string' }, maxBytes: { type: 'integer', minimum: 100, maximum: 200000, default: 20000 } } },
   async run({ path, maxBytes }, ctx) {
-    const real = resolveInRoots(path, ctx.roots);
+    const real = resolveInRoots(path, ctx.roots, ctx.sandboxOpts);
     const st = statSync(real);
     if (!st.isFile()) throw new Error('not a regular file');
     const fd = openSync(real, 'r');
@@ -66,7 +67,7 @@ export const filesReadText = defineSkill({
 });
 
 export const memoryRemember = defineSkill({
-  name: 'memory.remember', pack: 'core', tier: 'safe', sideEffects: 'memory',
+  name: 'memory.remember', pack: 'core', tier: 'safe', sideEffects: 'memory', redactArgs: ['text'],
   description: 'Save a fact or preference about the user to local memory.',
   inputSchema: { type: 'object', required: ['text'], properties: {
     text: { type: 'string', minLength: 3, maxLength: 1000 }, kind: { type: 'string', enum: ['fact', 'preference', 'note'], default: 'fact' } } },
@@ -92,7 +93,7 @@ export const memoryRecall = defineSkill({
 });
 
 export const remindersAdd = defineSkill({
-  name: 'reminders.add', pack: 'core', tier: 'safe', sideEffects: 'memory',
+  name: 'reminders.add', pack: 'core', tier: 'safe', sideEffects: 'memory', redactArgs: ['text'],
   description: 'Create a reminder that fires after a number of minutes.',
   inputSchema: { type: 'object', required: ['text', 'inMinutes'], properties: {
     text: { type: 'string', minLength: 1, maxLength: 300 }, inMinutes: { type: 'number', minimum: 1, maximum: 525600 } } },

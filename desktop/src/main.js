@@ -10,60 +10,34 @@
  *  - Mic button (push-to-talk placeholder for voice)
  */
 
-import './style.css';
+import '../src/style.css';
+import { esc, renderText } from './escape.js';
 
 // ── Tauri IPC bridge ─────────────────────────────────────────────────────────
-// When running inside Tauri native shell: use Tauri invoke + listen APIs.
-// In browser/dev mode: fall back to the mock provider (clearly labelled).
-//
-// Event bus: multiple subscribers can register via rpcOnEvent().
-// This fixes the bug where sendMessage() was overwriting the approval handler.
-
-const _eventSubscribers = new Set();
+// When running inside Tauri, we use the Tauri sidecar + command API.
+// In dev/browser mode, we fall back to a mock provider.
 
 let rpcSend;      // (method, params) => Promise<result>
-let rpcSendApprovalRespond;  // (id, approved) => void  — only set in native mode
-let rpcOnEvent;   // (handler) => () => void  (returns unsubscribe fn)
-
-let _isMockMode = false;
+const eventListeners = new Set();
+const dispatch = (ev) => { for (const fn of eventListeners) fn(ev); };
 
 async function initRPC() {
-  rpcOnEvent = (handler) => {
-    _eventSubscribers.add(handler);
-    return () => _eventSubscribers.delete(handler); // unsubscribe
-  };
-
-  try {
-    // Try to load Tauri API (only available inside Tauri native shell)
-    const { invoke } = await import('@tauri-apps/api/core');
-    const { listen }  = await import('@tauri-apps/api/event');
-
-    rpcSend = async (method, params) => {
-      const raw = await invoke('rpc_call', { method, params: JSON.stringify(params ?? {}) });
-      return JSON.parse(raw);
-    };
-
-    rpcSendApprovalRespond = async (id, approved) => {
-      await invoke('approval_respond', { id, approved });
-    };
-
-    // Forward all kestrel-event notifications to all subscribers
-    await listen('kestrel-event', (e) => {
-      const payload = e.payload;
-      _eventSubscribers.forEach(h => h(payload));
-    });
-
-    console.log('[kestrel] Tauri IPC ready (native mode)');
-  } catch {
-    // Not running inside Tauri — use mock for browser development
-    console.warn('[kestrel] MOCK MODE — Tauri not available. Data is simulated.');
-    _isMockMode = true;
-    setupMockRPC();
+  // Inside the Tauri webview we talk to the real core service. There is deliberately NO silent fallback to
+  // fake data in a production build: a security product must never show invented audit results.
+  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const { listen } = await import('@tauri-apps/api/event');
+      rpcSend = async (method, params) => {
+        try { return JSON.parse(await invoke('rpc_call', { method, params: JSON.stringify(params ?? {}) })); }
+        catch (e) { throw new Error(typeof e === 'string' ? e : (e?.message ?? 'request failed')); }
+      };
+      await listen('kestrel-event', (e) => dispatch(e.payload));
+      return;
+    } catch (e) { state.fatal = `Could not start the Tauri bridge: ${e?.message ?? e}`; return; }
   }
-}
-
-function emitMockEvent(ev) {
-  _eventSubscribers.forEach(h => h(ev));
+  if (import.meta.env.DEV) { state.demo = true; setupMockRPC(); return; }
+  state.fatal = 'Kestrel could not connect to its core service. Reinstall the app or check the logs.';
 }
 
 function setupMockRPC() {
@@ -80,6 +54,8 @@ function setupMockRPC() {
     { seq: 4, ts: new Date(Date.now()-1800000).toISOString(), skill: 'memory.remember', decision: { allow: false, reason: 'untrusted content in context; user declined', prompted: true }, outcome: { ok: false }, tainted: true, durationMs: 0 },
     { seq: 5, ts: new Date(Date.now()-600000).toISOString(), skill: 'reminders.add', decision: { allow: true, prompted: false }, outcome: { ok: true }, tainted: false, durationMs: 5 },
   ];
+
+  let nextEventId = 100;
 
   rpcSend = async (method, params) => {
     await new Promise(r => setTimeout(r, 80)); // simulate latency
@@ -104,17 +80,18 @@ function setupMockRPC() {
           { name: 'shell.run', tier: 'blocked', pack: 'core', description: 'Run executable (off by default)' },
         ];
       case 'chat.send': {
-        // Simulate streaming with emitMockEvent
+        // Simulate streaming
         const steps = [
           { type: 'token', text: 'Let me search ' },
-          { type: 'token', text: 'your files for that...\n\n' },
+          { type: 'token', text: 'your files for ' },
+          { type: 'token', text: 'that...\n\n' },
           { type: 'tool', name: 'files.search', ok: true },
-          { type: 'token', text: 'Found 3 matching files in your DBMS folder:\n- DBMS_unit1.pdf\n- DBMS_unit2.pdf\n- dbms-lab-record.docx' },
-          { type: 'final', text: 'Found 3 matching files.' },
+          { type: 'token', text: 'Found 3 matching files in your DBMS folder:\n- DBMS_unit1.pdf\n- DBMS_unit2.pdf\n- dbms-lab-record.docx\n\nThe lab record was last modified 3 days ago.' },
+          { type: 'final', text: 'Found 3 matching files in your DBMS folder:\n- DBMS_unit1.pdf\n- DBMS_unit2.pdf\n- dbms-lab-record.docx\n\nThe lab record was last modified 3 days ago.' },
         ];
         let delay = 300;
         for (const s of steps) {
-          setTimeout(() => emitMockEvent(s), delay);
+          setTimeout(() => dispatch(s), delay);
           delay += s.type === 'token' ? 180 : 400;
         }
         return { text: 'Found 3 matching files.' };
@@ -122,51 +99,21 @@ function setupMockRPC() {
       case 'chat.cancel': return { cancelled: true };
       case 'config.get': return { assistant: { name: 'Nova', tone: 'concise' }, privacy: { mode: 'offline', cloudModelAllowed: false }, hardware: { tier: 'standard' } };
       case 'config.update': return { ok: true };
+      case 'status.get': return { ollama: { running: true, modelInstalled: true }, roots: [] };
+      case 'chat.reset': return { ok: true };
+      case 'approval.respond': return { ok: true };
       case 'audit.list': return mockAudit.slice(-(params?.limit ?? 50)).reverse();
       case 'audit.verify': return { valid: true, entries: mockAudit.length, brokenAt: null };
-      case 'memory.list': {
-        if (params?.query) return mockMemories.filter(m => m.text.toLowerCase().includes(params.query.toLowerCase()));
-        return mockMemories;
-      }
+      case 'memory.list': return mockMemories;
       case 'memory.delete': {
         const idx = mockMemories.findIndex(m => m.id === params.id);
         if (idx !== -1) mockMemories.splice(idx, 1);
         return { deleted: idx !== -1 };
       }
       case 'memory.export': return mockMemories;
-      case 'ollama.health': return { ok: false, reason: 'Mock mode — no real Ollama connection' };
       default: throw new Error(`Unknown method: ${method}`);
     }
   };
-
-  // Mock approval after 2 s (for demo purposes)
-  rpcSendApprovalRespond = async (_id, _approved) => {};
-}
-
-// ── Event normalizer ─────────────────────────────────────────────────────────
-function normalizeEvent(ev) {
-  if (!ev) return {};
-  const method = ev.method ?? ev.type ?? '';
-  const params = ev.params ?? {};
-
-  if (method === 'chat.token' || method === 'token') {
-    return { type: 'token', text: params.text ?? ev.text ?? '' };
-  }
-  if (method === 'chat.tool' || method === 'tool') {
-    return {
-      type: 'tool',
-      name: params.name ?? ev.name,
-      ok: params.ok ?? ev.ok,
-      limits: params.limits ?? ev.limits ?? [],
-    };
-  }
-  if (method === 'chat.final' || method === 'final') {
-    return { type: 'final', text: params.text ?? ev.text ?? '' };
-  }
-  if (method === 'chat.error' || method === 'error') {
-    return { type: 'error', message: params.message ?? ev.message ?? 'Unknown error' };
-  }
-  return { type: method, ...params, ...ev };
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -181,22 +128,27 @@ const state = {
   config: {},
   pendingApproval: null, // { skill, args, reason, tainted, resolve }
   recording: false,
-  ollamaStatus: null,    // { ok: bool, reason?: string }
-  serviceError: null,    // string if core service failed or terminated
+  fatal: null,
+  demo: false,
+  status: null,
+  stream: null,
 };
 
 // ── Render ───────────────────────────────────────────────────────────────────
 function render() {
+  document.getElementById('demo-banner')?.remove();
+  if (state.fatal) { document.getElementById('app').innerHTML = `<div style="padding:3rem;max-width:560px;margin:10vh auto;color:var(--text-1)"><h2>Kestrel cannot start</h2><p style="color:var(--text-2)">${esc(state.fatal)}</p></div>`; return; }
   document.getElementById('app').innerHTML = buildShell();
+  if (state.demo) {
+    const b = document.createElement('div'); b.id = 'demo-banner';
+    b.textContent = 'DEMO MODE: simulated data, not connected to a real assistant';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#b45309;color:#fff;text-align:center;font-size:12px;padding:3px;z-index:9999';
+    document.body.appendChild(b);
+  }
   bindEvents();
 }
 
 function buildShell() {
-  const dotClass = state.serviceError ? ' error' : (state.ollamaStatus && !state.ollamaStatus.ok ? ' warn' : '');
-  const statusLabel = state.serviceError
-    ? 'service offline'
-    : (state.ollamaStatus && !state.ollamaStatus.ok ? 'ollama offline' : (state.config?.privacy?.mode ?? 'offline'));
-
   return `
     ${buildApprovalOverlay()}
     <div class="titlebar">
@@ -205,8 +157,8 @@ function buildShell() {
         <span>Kestrel</span>
       </div>
       <div class="titlebar-status">
-        <span class="status-dot${dotClass}"></span>
-        <span>${state.config?.assistant?.name ?? 'assistant'} · ${state.config?.hardware?.tier ?? 'auto'} tier · ${statusLabel}</span>
+        <span class="status-dot"></span>
+        <span>${esc(state.config?.assistant?.name ?? 'assistant')} · ${esc(state.config?.hardware?.tier ?? 'auto')} tier · ${esc(state.config?.privacy?.mode ?? 'offline')}${state.status && state.status.ollama && !state.status.ollama.running ? ' · ⚠ Ollama is not running' : (state.status?.ollama?.running && state.status.ollama.modelInstalled === false ? ' · ⚠ model not installed' : '')}</span>
       </div>
       <div class="titlebar-actions">
         <button class="icon-btn" id="btn-new-chat" title="New conversation">↺</button>
@@ -274,23 +226,10 @@ function buildChatView() {
       </div>
     </div>` : '';
 
-  const serviceBanner = state.serviceError ? `
-    <div style="background:rgba(239,68,68,0.15);border:1px solid var(--red);color:#fca5a5;padding:0.6rem 1rem;margin:0.75rem 1rem 0;border-radius:8px;font-size:0.8rem">
-      <strong style="color:var(--red)">⚠ Core Service Offline:</strong> ${state.serviceError}
-    </div>` : '';
-
-  const ollamaBanner = (state.ollamaStatus && !state.ollamaStatus.ok) ? `
-    <div style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);color:var(--text-1);padding:0.6rem 1rem;margin:0.75rem 1rem 0;border-radius:8px;font-size:0.8rem;display:flex;align-items:center;justify-content:space-between">
-      <div>
-        <strong style="color:var(--amber)">⚠ Ollama Offline:</strong> ${state.ollamaStatus.reason ?? 'Run "ollama serve" in a terminal'}
-      </div>
-      <button class="icon-btn" id="btn-retry-ollama" style="font-size:0.75rem;padding:0.25rem 0.6rem">Check ↺</button>
-    </div>` : '';
-
   const emptyState = state.messages.length === 0 ? `
     <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1rem;color:var(--text-3);">
       <div style="font-size:3rem">🦅</div>
-      <div style="font-size:1rem;font-weight:600;color:var(--text-2)">Ask ${state.config?.assistant?.name ?? 'Kestrel'} anything</div>
+      <div style="font-size:1rem;font-weight:600;color:var(--text-2)">Ask ${esc(state.config?.assistant?.name ?? 'Kestrel')} anything</div>
       <div style="font-size:0.85rem;max-width:320px;text-align:center">Search files, remember facts, check reminders, explain errors, look up ports…</div>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;justify-content:center;margin-top:0.5rem">
         ${['Find my DBMS notes', 'What\'s on port 3000?', 'Remind me to submit lab at 5 PM', 'Search for git summary'].map(s =>
@@ -301,8 +240,6 @@ function buildChatView() {
 
   return `
     <div class="chat-view">
-      ${serviceBanner}
-      ${ollamaBanner}
       <div class="messages" id="messages-list">
         ${emptyState}
         ${msgs}
@@ -311,7 +248,7 @@ function buildChatView() {
       <div class="input-bar">
         <div class="input-wrap">
           <textarea class="chat-input" id="chat-input" rows="1"
-            placeholder="Message ${state.config?.assistant?.name ?? 'Kestrel'}… (Shift+Enter for new line)"
+            placeholder="Message ${esc(state.config?.assistant?.name ?? 'Kestrel')}… (Shift+Enter for new line)"
             ${state.isThinking ? 'disabled' : ''}></textarea>
         </div>
         ${state.isThinking
@@ -332,13 +269,15 @@ function buildMessage(msg) {
 
   let content = '';
   if (msg.type === 'tool') {
-    content = `<div class="tool-pill ${msg.ok ? 'ok' : 'fail'}">${msg.ok ? '✔' : '✖'} ${msg.name}</div>`;
-    if (msg.limits?.length) content += `<div style="font-size:0.72rem;color:var(--text-3);margin-top:0.3rem">⚠ ${msg.limits.join(' · ')}</div>`;
+    content = `<div class="tool-pill ${msg.ok ? 'ok' : 'fail'}">${msg.ok ? '✔' : '✖'} ${esc(msg.name)}</div>`;
+    if (msg.error) content += `<div style="font-size:0.72rem;color:var(--text-3);margin-top:0.3rem">${esc(msg.error)}</div>`;
+    if (msg.evidence?.length) content += `<div class="evidence-chips">${msg.evidence.map((e) => `<span class="evidence-chip">📎 ${esc(String(e.ref ?? e.type).split(/[/\\]/).at(-1))}</span>`).join('')}</div>`;
+    if (msg.limits?.length) content += `<div style="font-size:0.72rem;color:var(--text-3);margin-top:0.3rem">⚠ ${esc(msg.limits.join(' · '))}</div>`;
   } else {
-    const text = (msg.text ?? '').replace(/\n/g, '<br>');
+    const text = renderText(msg.text ?? '');
     content = `<div class="message-bubble">${text}</div>`;
     if (msg.evidence?.length) {
-      content += `<div class="evidence-chips">${msg.evidence.map(e => `<span class="evidence-chip">📎 ${e.ref?.split(/[/\\]/).at(-1) ?? e.type}</span>`).join('')}</div>`;
+      content += `<div class="evidence-chips">${msg.evidence.map(e => `<span class="evidence-chip">📎 ${esc(String(e.ref ?? e.type).split(/[/\\]/).at(-1))}</span>`).join('')}</div>`;
     }
   }
 
@@ -365,8 +304,8 @@ function buildAuditView() {
     return `<div class="audit-entry">
       <div class="audit-seq">#${e.seq}</div>
       <div>
-        <div class="audit-skill" style="color:var(--cyan)">${e.skill ?? e.attempted ?? '—'}</div>
-        <div class="audit-meta">${t} · ${e.decision?.reason ?? ''}</div>
+        <div class="audit-skill" style="color:var(--cyan)">${esc(e.skill ?? e.attempted ?? e.type ?? '—')}</div>
+        <div class="audit-meta">${esc(t)} · ${esc(e.decision?.reason ?? '')}</div>
       </div>
       <div class="audit-outcome">
         <span class="badge badge-${tier}">${e.decision?.allow ? (e.decision?.prompted ? 'approved' : 'auto') : 'denied'}</span>
@@ -396,8 +335,8 @@ function buildMemoryView() {
     <div class="memory-card animate-in" data-id="${m.id}">
       <div class="memory-icon">${kindIcon[m.kind] ?? '🧠'}</div>
       <div style="flex:1">
-        <div class="memory-text">${m.text}</div>
-        <div class="memory-meta">${m.kind} · ${m.source} · ${new Date(m.created).toLocaleDateString()}</div>
+        <div class="memory-text">${esc(m.text)}</div>
+        <div class="memory-meta">${esc(m.kind)} · ${esc(m.source)} · ${new Date(m.created).toLocaleDateString()}</div>
       </div>
       <button class="memory-del-btn" data-del-id="${m.id}" title="Forget this">🗑</button>
     </div>`).join('');
@@ -425,11 +364,11 @@ function buildSkillsView() {
   const rows = state.skills.map(s => `
     <div class="audit-entry" style="grid-template-columns:1fr 60px 70px">
       <div>
-        <div style="font-family:var(--mono);font-size:0.85rem;color:var(--cyan)">${s.name}</div>
-        <div style="font-size:0.78rem;color:var(--text-3)">${s.description}</div>
+        <div style="font-family:var(--mono);font-size:0.85rem;color:var(--cyan)">${esc(s.name)}</div>
+        <div style="font-size:0.78rem;color:var(--text-3)">${esc(s.description)}</div>
       </div>
-      <span class="badge ${tierBadge[s.tier] ?? 'badge-info'}">${s.tier}</span>
-      <span style="font-size:0.75rem;color:var(--text-3)">${s.pack}</span>
+      <span class="badge ${tierBadge[s.tier] ?? 'badge-info'}">${esc(s.tier)}</span>
+      <span style="font-size:0.75rem;color:var(--text-3)">${esc(s.pack)}</span>
     </div>`).join('');
 
   return `
@@ -462,7 +401,7 @@ function buildSettingsView() {
           <div class="setting-row">
             <div><div class="setting-label">Name</div><div class="setting-desc">Your assistant's name</div></div>
             <input id="set-name" type="text" class="chat-input" style="width:160px;height:34px;padding:0 0.75rem"
-              value="${cfg?.assistant?.name ?? ''}" maxlength="24" />
+              value="${esc(cfg?.assistant?.name ?? '')}" maxlength="24" />
           </div>
           <div class="setting-row">
             <div><div class="setting-label">Tone</div><div class="setting-desc">Communication style</div></div>
@@ -474,17 +413,31 @@ function buildSettingsView() {
         <div class="setting-group">
           <div class="setting-group-title">Privacy</div>
           <div class="setting-row">
-            <div><div class="setting-label">Mode</div><div class="setting-desc">offline = no network; hybrid = you can add cloud key</div></div>
+            <div><div class="setting-label">Mode</div><div class="setting-desc">offline blocks skills that use the network (web search); hybrid allows them</div></div>
             <select id="set-privacy" class="chat-input" style="width:130px;height:34px;padding:0 0.5rem">
               ${['offline','hybrid'].map(p => `<option value="${p}" ${cfg?.privacy?.mode === p ? 'selected' : ''}>${p}</option>`).join('')}
             </select>
           </div>
         </div>
         <div class="setting-group">
+          <div class="setting-group-title">Approvals</div>
+          <div class="setting-row">
+            <div><div class="setting-label">Strictness</div><div class="setting-desc">cautious: ask for anything with side effects. balanced: default. relaxed: allow low-risk actions in a clean chat. File changes always ask.</div></div>
+            <select id="set-strictness" class="chat-input" style="width:130px;height:34px;padding:0 0.5rem">
+              ${['cautious','balanced','relaxed'].map(x => `<option value="${x}" ${cfg?.policy?.strictness === x ? 'selected' : ''}>${x}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="setting-group">
+          <div class="setting-group-title">Allowed folders</div>
+          ${(cfg?.local?.roots ?? []).map(r => `<div class="setting-row"><div class="setting-desc" style="font-family:var(--mono)">${esc(r)}</div><button class="icon-btn" data-remove-root="${esc(r)}">Remove</button></div>`).join('') || '<div class="setting-desc" style="padding:0.5rem 0">No folders allowed yet.</div>'}
+          <div class="setting-row"><div class="setting-desc">The assistant can only read or change files inside these folders. Credentials and its own data are always excluded.</div><button class="icon-btn" id="btn-add-root">+ Add folder</button></div>
+        </div>
+        <div class="setting-group">
           <div class="setting-group-title">Hardware</div>
           <div class="setting-row">
             <div><div class="setting-label">Tier</div><div class="setting-desc">auto-detected from RAM/GPU; affects model choice</div></div>
-            <span class="badge badge-info">${cfg?.hardware?.tier ?? 'auto'}</span>
+            <span class="badge badge-info">${esc(cfg?.hardware?.tier ?? 'auto')}</span>
           </div>
         </div>
         <div class="setting-group" style="border-color:rgba(239,68,68,0.2)">
@@ -494,8 +447,8 @@ function buildSettingsView() {
             <button class="icon-btn" id="btn-clear-memory" style="color:var(--red)">🗑 Delete</button>
           </div>
           <div class="setting-row">
-            <div><div class="setting-label">Reset audit log</div><div class="setting-desc">Delete the tamper-evident audit log file</div></div>
-            <button class="icon-btn" id="btn-reset-audit" style="color:var(--red)">🗑 Delete</button>
+            <div><div class="setting-label">Archive audit log</div><div class="setting-desc">Move the current log aside (kept on disk) and start a new chain</div></div>
+            <button class="icon-btn" id="btn-reset-audit" style="color:var(--red)">Archive</button>
           </div>
         </div>
       </div>
@@ -506,22 +459,22 @@ function buildSettingsView() {
 function buildApprovalOverlay() {
   if (!state.pendingApproval) return '';
   const { skill, args, reason, tainted } = state.pendingApproval;
-  const argsStr = JSON.stringify(args, null, 2);
+  const argsStr = JSON.stringify(args, null, 2) ?? '';
   return `
     <div class="overlay" id="approval-overlay">
       <div class="approval-dialog slide-up">
         <div class="approval-icon">${tainted ? '⚠️' : '🔐'}</div>
         <div class="approval-title">Permission request</div>
-        <div class="approval-reason">${reason}</div>
+        <div class="approval-reason">${esc(reason)}</div>
         ${tainted ? `<div class="taint-banner">⚠️ Untrusted content is in the session context. Be extra careful.</div>` : ''}
         <div class="approval-detail">
           <div class="approval-detail-row">
             <div class="approval-detail-key">Skill</div>
-            <div class="approval-detail-val">${skill}</div>
+            <div class="approval-detail-val">${esc(skill)}</div>
           </div>
           <div class="approval-detail-row">
             <div class="approval-detail-key">Args</div>
-            <div class="approval-detail-val"><pre style="margin:0;white-space:pre-wrap;font-size:0.78rem">${argsStr}</pre></div>
+            <div class="approval-detail-val"><pre style="margin:0;white-space:pre-wrap;font-size:0.78rem">${esc(argsStr)}</pre></div>
           </div>
         </div>
         <div class="approval-actions">
@@ -547,9 +500,9 @@ function bindEvents() {
   });
 
   // New chat
-  document.getElementById('btn-new-chat')?.addEventListener('click', () => {
-    state.messages = [];
-    state.isThinking = false;
+  document.getElementById('btn-new-chat')?.addEventListener('click', async () => {
+    await rpcSend('chat.reset', {}).catch(() => {});   // fresh history AND fresh taint state
+    state.messages = []; state.isThinking = false; state.stream = null;
     render();
   });
 
@@ -567,7 +520,7 @@ function bindEvents() {
 
   document.getElementById('btn-send')?.addEventListener('click', sendMessage);
   document.getElementById('btn-cancel')?.addEventListener('click', cancelChat);
-  document.getElementById('btn-clear-chat')?.addEventListener('click', () => { state.messages = []; render(); });
+  document.getElementById('btn-clear-chat')?.addEventListener('click', async () => { await rpcSend('chat.reset', {}).catch(() => {}); state.messages = []; render(); });
   document.getElementById('link-audit')?.addEventListener('click', e => { e.preventDefault(); state.view='audit'; loadAudit(); render(); });
 
   // Suggestion buttons
@@ -609,25 +562,21 @@ function bindEvents() {
 
   // Settings
   document.getElementById('btn-save-settings')?.addEventListener('click', saveSettings);
+  document.getElementById('btn-add-root')?.addEventListener('click', async () => {
+    const p = prompt('Full path of the folder to allow (for example C:\\Users\\you\\Projects)');
+    if (!p) return;
+    try { await rpcSend('roots.add', { path: p.trim() }); await loadConfig(); render(); } catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('[data-remove-root]').forEach((btn) => btn.addEventListener('click', async () => {
+    await rpcSend('roots.remove', { path: btn.dataset.removeRoot }); await loadConfig(); render();
+  }));
   document.getElementById('btn-clear-memory')?.addEventListener('click', async () => {
-    if (!confirm('Permanently delete all stored memories?')) return;
-    try {
-      const memories = await rpcSend('memory.list', { limit: 500 });
-      for (const m of memories) {
-        await rpcSend('memory.delete', { id: m.id });
-      }
-      await loadMemory();
-      render();
-    } catch (e) {
-      alert(`Failed to clear memory: ${e.message}`);
-    }
+    if (!confirm('Permanently delete ALL memories? This cannot be undone.')) return;
+    await rpcSend('memory.clear', { confirm: true }); state.memories = []; render();
   });
-  document.getElementById('btn-reset-audit')?.addEventListener('click', () => {
-    alert('The audit log is tamper-evident and append-only by design.\nTo start a fresh log, remove audit.jsonl from your .kestrel directory.');
-  });
-  document.getElementById('btn-retry-ollama')?.addEventListener('click', async () => {
-    await checkOllamaHealth();
-    render();
+  document.getElementById('btn-reset-audit')?.addEventListener('click', async () => {
+    if (!confirm('Archive the audit log? The old file is kept on disk and a new chain starts.')) return;
+    const r = await rpcSend('audit.archive', {}); alert(r.archivedTo ? `Archived to ${r.archivedTo}` : 'Nothing to archive.'); state.auditEntries = []; render();
   });
 
   // Approval
@@ -654,65 +603,55 @@ async function sendMessage() {
   render();
   scrollToBottom();
 
-  // Buffer streaming tokens
-  let buffer = '';
-  let assistantMsgIndex = null;
-
-  // Register event handler for streaming tokens, tools, errors
-  const unsub = rpcOnEvent((rawEv) => {
-    const ev = normalizeEvent(rawEv);
-    if (ev.type === 'token') {
-      buffer += ev.text;
-      if (assistantMsgIndex === null) {
-        assistantMsgIndex = state.messages.length;
-        state.messages.push({ role: 'assistant', text: buffer, ts: Date.now() });
-      } else {
-        state.messages[assistantMsgIndex].text = buffer;
-      }
-      // Partial re-render of just the messages
-      const el = document.getElementById('messages-list');
-      if (el) {
-        const lastMsg = el.querySelector('.message.assistant:last-of-type .message-bubble');
-        if (lastMsg) lastMsg.innerHTML = buffer.replace(/\n/g, '<br>');
-        else render();
-      }
-      scrollToBottom();
-    } else if (ev.type === 'tool') {
-      state.messages.push({ role: 'assistant', type: 'tool', name: ev.name, ok: ev.ok, limits: ev.limits, ts: Date.now() });
-      render();
-      scrollToBottom();
-    } else if (ev.type === 'final') {
-      state.isThinking = false;
-      if (assistantMsgIndex === null) {
-        state.messages.push({ role: 'assistant', text: ev.text ?? buffer, ts: Date.now() });
-      } else {
-        state.messages[assistantMsgIndex].text = ev.text ?? buffer;
-      }
-      unsub?.(); // unregister this handler when done
-      render();
-      scrollToBottom();
-    } else if (ev.type === 'error' || ev.type === 'chat.error') {
-      const msg = ev.message ?? 'Unknown error';
-      state.isThinking = false;
-      state.messages.push({ role: 'assistant', text: `⚠ Error: ${msg}`, ts: Date.now() });
-      unsub?.();
-      render();
-    }
-  });
-
+  state.stream = { buffer: '', index: null };
   try {
-    await rpcSend('chat.send', { message: text });
+    const r = await rpcSend('chat.send', { message: text });
+    if (r?.cancelled) { state.isThinking = false; state.stream = null; render(); }
   } catch (e) {
-    state.isThinking = false;
-    state.messages.push({ role: 'assistant', text: `⚠ ${e.message}`, ts: Date.now() });
-    unsub?.();
+    state.isThinking = false; state.stream = null;
+    state.messages.push({ role: 'assistant', text: `Error: ${e.message}`, ts: Date.now() });
     render();
   }
 }
 
+// One dispatcher for the whole app lifetime (the old code replaced it on every message, which lost
+// approval requests and, in Tauri, leaked a listener per message so tokens were appended repeatedly).
+function handleEvent(ev) {
+  switch (ev.type) {
+    case 'token': {
+      if (!state.stream) state.stream = { buffer: '', index: null };
+      state.stream.buffer += ev.text;
+      if (state.stream.index === null) { state.stream.index = state.messages.length; state.messages.push({ role: 'assistant', text: state.stream.buffer, ts: Date.now() }); render(); }
+      else {
+        state.messages[state.stream.index].text = state.stream.buffer;
+        const bubbles = document.querySelectorAll('#messages-list .message.assistant .message-bubble');
+        const last = bubbles[bubbles.length - 1];
+        if (last) last.innerHTML = renderText(state.stream.buffer); else render();
+      }
+      scrollToBottom(); break;
+    }
+    case 'tool':
+      state.stream = state.stream ? { buffer: '', index: null } : null;
+      state.messages.push({ role: 'assistant', type: 'tool', name: ev.name, ok: ev.ok, error: ev.error, evidence: ev.evidence, limits: ev.limits, tainted: ev.tainted, ts: Date.now() });
+      render(); scrollToBottom(); break;
+    case 'final': {
+      state.isThinking = false;
+      const idx = state.stream?.index;
+      if (idx !== null && idx !== undefined) state.messages[idx].text = ev.text || state.messages[idx].text;
+      else if (ev.text) state.messages.push({ role: 'assistant', text: ev.text, ts: Date.now() });
+      if (ev.tainted) state.messages.push({ role: 'assistant', type: 'tool', name: 'untrusted content was read in this chat', ok: true, limits: ['risky actions will ask for approval'], ts: Date.now() });
+      state.stream = null; render(); scrollToBottom(); break;
+    }
+    case 'cancelled': state.isThinking = false; state.stream = null; render(); break;
+    case 'approval.request': state.pendingApproval = ev; render(); break;
+    case 'approval.closed': if (state.pendingApproval?.id === ev.id) { state.pendingApproval = null; render(); } break;
+    default: break; // chat.error is surfaced through the rejected chat.send call
+  }
+}
+
 async function cancelChat() {
-  await rpcSend('chat.cancel', {});
-  state.isThinking = false;
+  await rpcSend('chat.cancel', {}).catch(() => {});
+  state.isThinking = false; state.stream = null;
   render();
 }
 
@@ -737,8 +676,8 @@ function renderMemoryGrid() {
       <div class="memory-card animate-in" data-id="${m.id}">
         <div class="memory-icon">${kindIcon[m.kind] ?? '🧠'}</div>
         <div style="flex:1">
-          <div class="memory-text">${m.text}</div>
-          <div class="memory-meta">${m.kind} · ${m.source} · ${new Date(m.created).toLocaleDateString()}</div>
+          <div class="memory-text">${esc(m.text)}</div>
+          <div class="memory-meta">${esc(m.kind)} · ${esc(m.source)} · ${new Date(m.created).toLocaleDateString()}</div>
         </div>
         <button class="memory-del-btn" data-del-id="${m.id}" title="Forget this">🗑</button>
       </div>`).join('') || '<div style="color:var(--text-3);text-align:center;padding:2rem">No results.</div>';
@@ -766,8 +705,9 @@ async function saveSettings() {
   const patch = {
     assistant: { name: document.getElementById('set-name')?.value, tone: document.getElementById('set-tone')?.value },
     privacy: { mode: document.getElementById('set-privacy')?.value },
+    policy: { strictness: document.getElementById('set-strictness')?.value },
   };
-  await rpcSend('config.update', { patch });
+  try { await rpcSend('config.update', { patch }); } catch (e) { alert(e.message); return; }
   await loadConfig();
   // Show saved toast
   const toast = document.createElement('div');
@@ -778,9 +718,10 @@ async function saveSettings() {
 }
 
 function resolveApproval(approved) {
-  state.pendingApproval?.resolve(approved);
+  const a = state.pendingApproval;
   state.pendingApproval = null;
   render();
+  if (a) rpcSend('approval.respond', { id: a.id, approved }).catch(() => {});
 }
 
 function scrollToBottom() {
@@ -788,57 +729,12 @@ function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
-async function checkOllamaHealth() {
-  try {
-    const health = await rpcSend('ollama.health', {});
-    state.ollamaStatus = health;
-  } catch (e) {
-    state.ollamaStatus = { ok: false, reason: e.message };
-  }
-}
-
 // ── Boot ─────────────────────────────────────────────────────────────────────
 async function boot() {
   await initRPC();
-
-  // Global event handler: route approval.request from the Node service
-  rpcOnEvent((ev) => {
-    // Server-initiated requests arrive as { id, method, params } (Tauri emits the raw message)
-    const method = ev.method ?? ev.type;
-    if (method === 'approval.request') {
-      const params = ev.params ?? ev;
-      const requestId = ev.id; // the JSON-RPC id the server is waiting on
-      state.pendingApproval = {
-        ...params,
-        resolve: async (approved) => {
-          if (rpcSendApprovalRespond && requestId !== undefined) {
-            // Native mode: send a proper JSON-RPC response back via Rust command
-            await rpcSendApprovalRespond(requestId, approved);
-          } else {
-            // Mock mode: no-op
-          }
-        },
-      };
-      render();
-    } else if (method === 'service.status') {
-      const params = ev.params ?? ev;
-      if (!params.running) {
-        state.serviceError = params.error ?? 'Core service process exited unexpectedly';
-        render();
-      }
-    }
-  });
-
-  // Show mock mode banner
-  if (_isMockMode) {
-    const banner = document.createElement('div');
-    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#92400e;color:#fef3c7;padding:0.4rem 1rem;font-size:0.78rem;text-align:center;z-index:9999;font-weight:600';
-    banner.textContent = '⚠ MOCK MODE — running in browser without Tauri. Data is simulated. Open with: npm run tauri dev';
-    document.body.prepend(banner);
-  }
-
-  // Load initial data in parallel
-  await Promise.all([loadConfig(), loadSkills(), checkOllamaHealth()]);
+  if (state.fatal) { render(); return; }
+  eventListeners.add(handleEvent);
+  await Promise.all([loadConfig(), loadSkills(), rpcSend('status.get', {}).then((r) => { state.status = r; }).catch(() => {})]);
   render();
 }
 

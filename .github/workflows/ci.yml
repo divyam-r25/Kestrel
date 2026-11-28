@@ -1,0 +1,27 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+      - name: website copies of engine modules are in sync
+        if: matrix.os == 'ubuntu-latest'
+        run: node scripts/sync-website.js && git diff --exit-code website/lib
+  desktop-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run build
+        working-directory: desktop
+      - name: compile the Tauri shell (never run in the authoring environment: this job is the first real check)
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml

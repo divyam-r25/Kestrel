@@ -1,0 +1,10 @@
+C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\tauri-runtime/4ef6beb287c4a539\out\tauri_runtime-4ef6beb287c4a539.d: C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\lib.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\dpi.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\monitor.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\webview.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\webview_permissions.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\window.rs
+
+C:\Users\divya\Desktop\kestrel\desktop\src-tauri\target\debug\build\tauri-runtime/4ef6beb287c4a539\out\libtauri_runtime-4ef6beb287c4a539.rmeta: C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\lib.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\dpi.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\monitor.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\webview.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\webview_permissions.rs C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\window.rs
+
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\lib.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\dpi.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\monitor.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\webview.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\webview_permissions.rs:
+C:\Users\divya\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\tauri-runtime-2.12.4\src\window.rs:

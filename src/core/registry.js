@@ -40,7 +40,9 @@ export class Registry {
 
   #redact(skill, args) {
     const out = {};
-    for (const [k, v] of Object.entries(args ?? {})) out[k] = skill.redactArgs.includes(k) ? '[redacted]' : clip(v);
+    for (const [k, v] of Object.entries(args ?? {})) {
+      out[k] = skill.redactArgs.includes(k) ? `[redacted: ${JSON.stringify(v)?.length ?? 0} chars]` : clip(v);
+    }
     return out;
   }
 
@@ -57,7 +59,7 @@ export class Registry {
     });
   }
 
-  async invoke(name, rawArgs, session) {
+  async invoke(name, rawArgs, session, { signal } = {}) {
     const t0 = Date.now();
     const skill = this.skills.get(name);
     if (!skill) {
@@ -74,7 +76,17 @@ export class Registry {
       return env;
     }
 
+    if (signal?.aborted) {
+      const env = fail(name, ERR.CANCELLED, 'cancelled by user');
+      this.#log(skill, args, session, { allow: false, reason: 'cancelled before start', prompted: false }, env, Date.now() - t0);
+      return env;
+    }
     const decision = await this.policy.decide(skill, args, session);
+    if (decision.allow && signal?.aborted) {
+      const env = fail(name, ERR.CANCELLED, 'cancelled by user');
+      this.#log(skill, args, session, { allow: false, reason: 'cancelled while waiting for approval', prompted: decision.prompted }, env, Date.now() - t0);
+      return env;
+    }
     if (!decision.allow) {
       const env = fail(name, ERR.DENIED, decision.reason);
       this.#log(skill, args, session, decision, env, Date.now() - t0);
@@ -83,11 +95,13 @@ export class Registry {
 
     let env;
     const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => ac.abort(), skill.timeoutMs);
     try {
       const out = await Promise.race([
         skill.run(args, { ...this.ctx, signal: ac.signal, session }),
-        new Promise((_, rej) => ac.signal.addEventListener('abort', () => rej(Object.assign(new Error('timed out'), { code: ERR.TIMEOUT })))),
+        new Promise((_, rej) => ac.signal.addEventListener('abort', () => rej(signal?.aborted ? Object.assign(new Error('cancelled by user'), { code: ERR.CANCELLED }) : Object.assign(new Error('timed out'), { code: ERR.TIMEOUT })))),
       ]);
       env = ok(name, out.result, { evidence: out.evidence, limits: out.limits });
       if (skill.returnsUntrusted || out.untrusted) {
@@ -97,9 +111,10 @@ export class Registry {
         if (scan.suspicious) env.limits = [...env.limits, `possible prompt injection detected in result: ${scan.hits.join(' | ')}`];
       }
     } catch (e) {
-      env = fail(name, e.code === ERR.TIMEOUT ? ERR.TIMEOUT : ERR.FAILED, e.message);
+      env = fail(name, [ERR.TIMEOUT, ERR.CANCELLED].includes(e.code) ? e.code : ERR.FAILED, e.message);
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
     this.#log(skill, args, session, decision, env, Date.now() - t0);
     return env;

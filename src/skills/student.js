@@ -1,7 +1,7 @@
 import { defineSkill } from '../core/skill.js';
 
 export const notesAdd = defineSkill({
-  name: 'study.notes_add', pack: 'student', tier: 'safe', sideEffects: 'memory',
+  name: 'study.notes_add', pack: 'student', tier: 'safe', sideEffects: 'memory', redactArgs: ['text', 'subject'],
   description: 'Save a study note with an optional subject tag.',
   inputSchema: { type: 'object', required: ['text'], properties: {
     text: { type: 'string', minLength: 3, maxLength: 4000 }, subject: { type: 'string', maxLength: 60 } } },
@@ -27,7 +27,7 @@ export const notesSearch = defineSkill({
 
 // ── study.deadlines ──────────────────────────────────────────────────────────
 export const studyDeadlines = defineSkill({
-  name: 'study.deadlines', pack: 'student', tier: 'safe', sideEffects: 'memory',
+  name: 'study.deadlines', pack: 'student', tier: 'safe', sideEffects: 'memory', redactArgs: ['task', 'subject'],
   description: 'Add a study deadline (exam, assignment, project) or list upcoming deadlines.',
   inputSchema: {
     type: 'object',

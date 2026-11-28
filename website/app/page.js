@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { SKILLS } from '../lib/skills-manifest.js';
 import { useState, useEffect } from 'react';
 
 function Navbar() {
@@ -41,15 +42,15 @@ function Hero() {
       <div className="container">
         <div className="hero-content">
           <div className="hero-eyebrow animate-fade-up">
-            <span>🔒</span> Everything runs on your laptop — nothing leaves
+            <span>🔒</span> Runs on your laptop — private by default
           </div>
           <h1 className="hero-title animate-fade-up delay-100">
             Your personal AI that<br />
             <span className="gradient-text">stays on your device</span>
           </h1>
           <p className="hero-sub animate-fade-up delay-200">
-            Voice or text, local language models, private memory, and a tamper-evident audit log
-            of every action. Kestrel asks before it acts — and can prove what it did.
+            Local language models, private memory, and a tamper-evident audit log
+            of every action (voice is on the roadmap). Kestrel asks before it acts — and can prove what it did.
           </p>
           <div className="hero-actions animate-fade-up delay-300">
             <Link href="/setup" className="btn btn-primary" id="cta-get-started">
@@ -112,9 +113,9 @@ function TerminalDemo() {
 function StatsRow() {
   const stats = [
     { value: '0 bytes', label: 'sent to cloud by default' },
-    { value: '<3s', label: 'voice wake to answer' },
-    { value: '20+', label: 'built-in skills' },
-    { value: '100%', label: 'audit-traceable' },
+    { value: String(SKILLS.length), label: 'built-in skills' },
+    { value: '3', label: 'permission tiers: safe, ask, blocked' },
+    { value: 'Local', label: 'memory and audit log, on your PC' },
   ];
   return (
     <div className="container">
@@ -136,9 +137,9 @@ function Features() {
     { icon: '🛡️', title: 'Ask before acting', desc: 'Every action that changes files, launches apps, or touches your system asks for your approval first. Fail-closed: no approver = no action.' },
     { icon: '📋', title: 'Tamper-evident audit log', desc: 'Every skill invocation is recorded in a hash-chained JSONL log. The chain breaks if anyone edits history, so you can always verify what happened.' },
     { icon: '🎯', title: 'Prompt injection defence', desc: 'Files, web pages and commit messages are treated as untrusted data. Injection attempts are detected, flagged, and can never silently trigger risky actions.' },
-    { icon: '🧠', title: 'Private local memory', desc: 'Facts and notes are stored in an encrypted SQLite database. FTS5 full-text search with BM25 ranking. Forget any fact with a single command.' },
+    { icon: '🧠', title: 'Private local memory', desc: 'Facts and notes are stored in a local SQLite database on your PC (encryption at rest is planned, not built yet). FTS5 full-text search with BM25 ranking. Delete any memory from the Memory screen.' },
     { icon: '⚡', title: 'Hardware-aware model selection', desc: 'Kestrel profiles your RAM and GPU to auto-select the right model tier. Works on 8 GB laptops; uses larger models on 16+ GB machines.' },
-    { icon: '🎙️', title: 'Local voice (STT + TTS)', desc: 'Whisper.cpp for speech-to-text and Piper for text-to-speech. Raw audio never leaves your device. Push-to-talk or wake-word activation.' },
+    { icon: '🎙️', title: 'Local voice (planned)', desc: 'Not built yet. The plan is whisper.cpp for speech-to-text and Piper for text-to-speech, with raw audio never leaving your device.' },
     { icon: '🔧', title: 'Developer skills', desc: 'Port lookup, git summaries with injection-safe config, error explanation, environment checks — all running locally with full audit trails.' },
     { icon: '📚', title: 'Student skills', desc: 'Study notes, deadline tracking, file search, and reminders — all private and searchable with BM25 full-text ranking.' },
   ];
@@ -165,9 +166,9 @@ function Features() {
 function HowItWorks() {
   const steps = [
     { num: '01', title: 'Answer the questionnaire', desc: 'Tell Kestrel your role (student/developer), tone preference, and privacy mode. This generates a personalized config.json — not a custom build, just data.' },
-    { num: '02', title: 'Download the installer', desc: 'One signed Windows installer, no admin rights needed. The SHA-256 checksum is shown on the page. SmartScreen-safe after code signing.' },
-    { num: '03', title: 'Kestrel profiles your hardware', desc: 'On first run, it measures your RAM, CPU cores, and GPU VRAM, then downloads the right model size with resume support. Works offline after that.' },
-    { num: '04', title: 'Ask, approve, verify', desc: 'Voice or text. Safe-tier skills run instantly. Risky skills show a dialog with exact arguments and reason. Every action writes to the audit log.' },
+    { num: '02', title: 'Download the installer', desc: 'The Windows installer is not published yet. When it is, the page will show its real SHA-256 checksum. Today you can run the engine from source.' },
+    { num: '03', title: 'Kestrel profiles your hardware', desc: 'On first run it reads your RAM and CPU cores and picks a model tier (GPU detection is planned). The model comes from Ollama, which you install separately for now.' },
+    { num: '04', title: 'Ask, approve, verify', desc: 'Type your request (voice is planned). Safe-tier skills run instantly. Risky skills show a dialog with exact arguments and reason. Every action writes to the audit log.' },
   ];
   return (
     <section className="section" id="how-it-works" style={{ background: 'var(--surface-1)' }}>

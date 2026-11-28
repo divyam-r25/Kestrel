@@ -1,25 +1,9 @@
 import Link from 'next/link';
+import { RELEASE } from '../../lib/release.js';
 
 export const metadata = {
   title: 'Download Kestrel — Windows 64-bit',
-  description: 'Download the Kestrel installer for Windows 10/11 64-bit. SHA-256 checksum shown.',
-};
-
-// In production this would come from a real release endpoint.
-const RELEASE = {
-  version: '0.5.0-beta',
-  channel: 'Private Beta',
-  date: '2026-10-27',
-  checksum: 'sha256:4b3e1d2c9f0a8b7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e',
-  size: '48 MB (installer, models downloaded separately)',
-  notes: [
-    '20+ built-in skills with permission tiers',
-    'Hash-chained audit log with verify command',
-    'Prompt injection containment and taint tracking',
-    'Local SQLite memory with FTS5 full-text search',
-    'Hardware tier auto-detection',
-  ],
-  requirements: 'Windows 10 22H2+ or Windows 11, x64',
+  description: 'Kestrel for Windows 10/11 64-bit. The beta installer has not been published yet.',
 };
 
 export default function DownloadPage() {
@@ -46,7 +30,7 @@ export default function DownloadPage() {
             <span>🪟</span> Windows 10/11 x64 only
           </div>
           <h1 style={{ fontSize: 'clamp(2rem,4vw,3rem)', marginBottom: '1rem' }}>Download Kestrel</h1>
-          <p>No admin rights needed. Per-user installation. First run downloads models with resume support.</p>
+          <p>Windows only for now. The installer is being built; this page will show real download details only once it is published.</p>
 
           {/* OS check banner */}
           <div style={{ background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: '0.75rem', padding: '1rem 1.5rem', marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -57,6 +41,22 @@ export default function DownloadPage() {
             </div>
           </div>
 
+          {!RELEASE.available && (
+            <div className="card" style={{ marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', flexWrap: 'wrap' }}>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem', margin: '0 0 0.25rem' }}>The Windows beta is not published yet</h2>
+                  <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                    There is no installer to download today, so no checksum is shown. When a signed installer exists it will appear here with its real SHA-256.
+                    You can run the engine from source now (Node.js 22.5 or newer): see the README.
+                  </p>
+                </div>
+                <button className="btn btn-primary" id="btn-download-installer" disabled aria-disabled="true">Installer not available yet</button>
+              </div>
+            </div>
+          )}
+          {RELEASE.available && (
+          <>
           {/* Release card */}
           <div className="card" style={{ marginBottom: '1.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
@@ -65,9 +65,9 @@ export default function DownloadPage() {
                   <h2 style={{ fontSize: '1.3rem', margin: 0 }}>Kestrel {RELEASE.version}</h2>
                   <span className="badge badge-warn">{RELEASE.channel}</span>
                 </div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Released {RELEASE.date} · {RELEASE.size}</div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Released {RELEASE.date}{RELEASE.size ? ` · ${RELEASE.size}` : ''}</div>
               </div>
-              <a href="#" className="btn btn-primary" id="btn-download-installer" aria-label="Download Kestrel installer">
+              <a href={RELEASE.installerUrl} className="btn btn-primary" id="btn-download-installer" aria-label="Download Kestrel installer">
                 ⬇️ Download .exe
               </a>
             </div>
@@ -85,7 +85,7 @@ export default function DownloadPage() {
             {/* Checksum */}
             <div style={{ background: 'var(--surface-3)', borderRadius: '0.5rem', padding: '0.75rem 1rem' }}>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem', fontWeight: 600 }}>SHA-256 CHECKSUM — verify before installing</div>
-              <code style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--accent-secondary)', wordBreak: 'break-all' }}>{RELEASE.checksum}</code>
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--accent-secondary)', wordBreak: 'break-all' }}>{RELEASE.checksumSHA256}</code>
             </div>
           </div>
 
@@ -105,15 +105,18 @@ export default function DownloadPage() {
             </div>
           </div>
 
+          </>
+          )}
+
           {/* System requirements */}
           <div className="card">
-            <h3 style={{ marginBottom: '1rem', fontSize: '1rem' }}>System requirements</h3>
+            <h3 style={{ marginBottom: '1rem', fontSize: '1rem' }}>Planned system requirements</h3>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <tbody>
                 {[
                   ['OS', RELEASE.requirements],
                   ['RAM', '8 GB minimum (16 GB recommended for the standard model tier)'],
-                  ['Storage', '4 GB for the installer + 2–8 GB per model (downloaded at first run)'],
+                  ['Storage', '2–8 GB per model (downloaded separately on first run)'],
                   ['GPU', 'Optional — NVIDIA/AMD GPU with 8+ GB VRAM enables the pro tier'],
                   ['Internet', 'Required only for the initial model download; offline after that'],
                   ['Permissions', 'No administrator rights needed. Per-user installation under AppData.'],

@@ -1,6 +1,6 @@
 {
   "name": "kestrel-desktop",
-  "version": "0.5.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Kestrel desktop app UI (runs inside Tauri shell)",
   "type": "module",
@@ -10,12 +10,10 @@
     "preview": "vite preview",
     "tauri": "tauri"
   },
-  "dependencies": {
-    "@rollup/rollup-win32-x64-msvc": "^4.65.1"
-  },
+  "dependencies": {},
   "devDependencies": {
-    "@tauri-apps/api": "^2",
     "@tauri-apps/cli": "^2",
+    "@tauri-apps/api": "^2",
     "vite": "^6"
   }
 }

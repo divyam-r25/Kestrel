@@ -12,24 +12,38 @@ import { makeApp } from './helpers.js';
 
 // ── apps.launch ──────────────────────────────────────────────────────────────
 test('apps.launch requires ask-tier approval', async () => {
-  const a = makeApp({ approver: async () => false }); // deny
+  const a = makeApp({ approver: async () => false, platform: 'win32', launchImpl: async () => ({ pid: 1 }) });
   const r = await a.registry.invoke('apps.launch', { app: 'notepad' }, new Session());
-  assert.equal(r.ok, false);
   assert.equal(r.error.code, 'PERMISSION_DENIED');
   a.cleanup();
 });
 
-test('apps.launch strips path separators (hardening)', async () => {
-  let launched = null;
-  const a = makeApp({
-    approver: async () => true,
-    execImpl: async (file, args) => { launched = file; return { stdout: '', stderr: '', code: 0 }; },
-  });
-  // Attempt to use a path traversal via app name — separators / and \ must be stripped
-  await a.registry.invoke('apps.launch', { app: '..\\..\\notepad', args: [] }, new Session());
-  // After stripping / and \, the name should not contain any path separator
-  assert.ok(launched !== null, 'exec was called after approval');
-  assert.ok(!launched.includes('/') && !launched.includes('\\'), 'no path separators in launched name');
+test('apps.launch launches only allow-listed apps, with validated targets', async () => {
+  const launched = [];
+  const a = makeApp({ approver: async () => true, platform: 'win32', launchImpl: async (f, args) => { launched.push([f, ...args]); return { pid: 7 }; } });
+  const s = new Session();
+  writeFileSync(join(a.dir, 'notes.txt'), 'x');
+  assert.equal((await a.registry.invoke('apps.launch', { app: 'notepad', target: join(a.dir, 'notes.txt') }, s)).ok, true);
+  assert.equal((await a.registry.invoke('apps.launch', { app: 'Calculator' }, s)).result.launched, 'calculator');
+  assert.equal((await a.registry.invoke('apps.launch', { app: 'explorer', target: 'https://example.com/a?b=c' }, s)).ok, true);
+  for (const bad of [{ app: 'powershell' }, { app: '..\\..\\notepad' }, { app: 'notepad', target: '-c calc' }, { app: 'notepad', target: 'https://example.com' }, { app: 'explorer', target: 'https://x.com/a&calc' }, { app: 'notepad', target: '/etc/passwd' }]) {
+    assert.equal((await a.registry.invoke('apps.launch', bad, s)).ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(launched.map((l) => l[0]), ['notepad.exe', 'calc.exe', 'explorer.exe']);
+  a.cleanup();
+});
+
+test('apps.launch honours user-added apps from local settings only', async () => {
+  const launched = [];
+  const a = makeApp({ approver: async () => true, platform: 'win32', extraApps: { vscode: 'C:\\Apps\\Code.exe' }, launchImpl: async (f) => { launched.push(f); return { pid: 1 }; } });
+  assert.equal((await a.registry.invoke('apps.launch', { app: 'vscode' }, new Session())).ok, true);
+  assert.deepEqual(launched, ['C:\\Apps\\Code.exe']);
+  a.cleanup();
+});
+
+test('apps.launch refuses on non-Windows instead of pretending', async () => {
+  const a = makeApp({ approver: async () => true, platform: 'linux' });
+  assert.equal((await a.registry.invoke('apps.launch', { app: 'notepad' }, new Session())).ok, false);
   a.cleanup();
 });
 

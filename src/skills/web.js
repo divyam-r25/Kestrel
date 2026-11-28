@@ -46,7 +46,7 @@ export const webSearch = defineSkill({
 // Purely a model-facing skill: the model uses the agent to inject context.
 // No side effects; we just parse and return structured info the model can reason over.
 export const devExplainError = defineSkill({
-  name: 'dev.explain_error', pack: 'dev', tier: 'safe', returnsUntrusted: true,
+  name: 'dev.explain_error', pack: 'dev', tier: 'safe', returnsUntrusted: true, redactArgs: ['errorText'],
   description: 'Parse an error message or stack trace and return structured context to help the model explain it. Paste the error text as-is.',
   inputSchema: {
     type: 'object', required: ['errorText'],
@@ -58,7 +58,8 @@ export const devExplainError = defineSkill({
   async run({ errorText, language }) {
     // Extract lines, file references and error type heuristically
     const lines = errorText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const fileRefs = [...new Set(lines.flatMap((l) => [...l.matchAll(/([A-Za-z]:[/\\][\w/\\. -]+\.\w+|\.{0,2}[/\\][\w/\\. -]+\.\w+)/g)].map((m) => m[0])))];
+    const FILE_REF_RE = /(?:[A-Za-z]:|\.{0,2})(?:[/\\][^\s/\\:()[\]"']+)+\.\w+/g;
+    const fileRefs = [...new Set(lines.flatMap((l) => [...l.matchAll(FILE_REF_RE)].map((m) => m[0])))];
     // Scan all lines for error type (Python tracebacks have the type on the last line)
     const ERROR_RE = /(?:^|\s)(\w+(?:Error|Exception|Warning|Fault|Panic))/;
     let errorType = null;

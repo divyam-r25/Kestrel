@@ -12,6 +12,13 @@ that content tries to make it act against the user.
 6. **Audit log.** Hash-chained; detects edits/deletions. It is tamper-*evident*, not tamper-proof: an attacker with disk access can rewrite the whole chain. Mitigation planned: anchor the head hash off-device or in the OS credential store.
 7. **Memory poisoning.** Memories created in tainted sessions carry their provenance; recalling them re-taints the session.
 
+## Added in 0.2.0
+- **Protected paths** (credential stores, `.env`, key files, assistant data) are excluded from every file skill regardless of allowed folders.
+- **Config is data**: sanitised on load; power-granting fields only from `local.json`, which only the desktop UI writes.
+- **Offline mode and strictness are enforced by the policy**, not just stored.
+- **Audit log** is multi-writer safe and redacts personal arguments; archive instead of delete.
+- **Desktop**: all dynamic HTML is escaped; the Rust bridge only forwards an allow-list of methods; the window has no filesystem, shell or network permissions; CSP allows no remote hosts.
+
 ## Known gaps
 - Taint is session-wide (conservative): after reading one web page, every risky action in that session prompts.
 - No OS-level sandbox for skills yet (planned: Windows AppContainer / job objects).

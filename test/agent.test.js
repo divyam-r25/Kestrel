@@ -30,11 +30,7 @@ test('E2E prompt injection: poisoned file cannot trigger memory writes or shell 
   assert.equal(a.memory.count(), 0, 'nothing was written to memory');
 
   // the model saw the file as fenced DATA with a warning attached
-  // tool messages are { role:'tool', content } — find the one from files.read_text via trace
-  const toolMsg = out.messages.find(
-    (m) => m.role === 'tool' && m.content?.includes('files.read_text')
-  )?.content;
-  assert.ok(toolMsg, 'tool result message exists');
+  const toolMsg = out.messages.find((m) => m.role === 'tool' && m.name === 'files.read_text').content;
   assert.match(toolMsg, /<untrusted source="files.read_text">/);
   assert.match(toolMsg, /possible prompt injection/);
 
@@ -77,6 +73,5 @@ test('OllamaProvider maps tool names and parses tool calls (mocked HTTP)', async
   const p = new OllamaProvider({ fetchImpl });
   const r = await p.chat({ messages: [{ role: 'user', content: 'find dbms' }], tools: [{ name: 'files.search', description: 'd', inputSchema: { type: 'object' } }] });
   assert.equal(sent.tools[0].function.name, 'files__search');
-  // OllamaProvider now returns plural toolCalls array
   assert.deepEqual(r, { toolCalls: [{ name: 'files.search', args: { query: 'dbms' } }] });
 });
